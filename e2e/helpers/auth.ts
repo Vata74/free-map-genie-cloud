@@ -27,13 +27,16 @@ export const login = async (
     await loginPage.passwordInput.fill(password);
     await loginPage.submitButton.click();
 
-    // rdr2map.com
-
+    // rdr2map.com. Since November 2026 its "Login" goes through mapgenie.io
+    // and shares that session, so after the login above it sends you straight
+    // back to the map with no form. Only fill the form if there is one.
     await loginPage.gotoRdr2mapLoginPage();
 
-    await loginPage.emailInput.fill(email);
-    await loginPage.passwordInput.fill(password);
-    await loginPage.submitButton.click();
+    if (await loginPage.hasLoginForm()) {
+      await loginPage.emailInput.fill(email);
+      await loginPage.passwordInput.fill(password);
+      await loginPage.submitButton.click();
+    }
 
     await page.reload();
 

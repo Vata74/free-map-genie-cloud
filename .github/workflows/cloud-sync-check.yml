@@ -13,7 +13,9 @@ on:
 
 jobs:
   cloud-sync-check:
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: it moved to Ubuntu 26.04 in November 2026 and Playwright
+    # cannot install Chromium there ("does not support chromium on ubuntu26.04").
+    runs-on: ubuntu-24.04
     permissions:
       contents: write # to commit the README status table
     timeout-minutes: 25

@@ -5,8 +5,32 @@ if (!resultsPath || !section) {
   console.error("usage: update-readme-status.mjs <results.json> <section>");
   process.exit(1);
 }
+const writeTable = (lines) => {
+  const start = `<!-- status:${section}:start -->`;
+  const end = `<!-- status:${section}:end -->`;
+  const readme = fs.readFileSync("README.md", "utf8");
+  const a = readme.indexOf(start);
+  const b = readme.indexOf(end);
+  if (a === -1 || b === -1) {
+    console.error(`Markers for "${section}" not found in README.md`);
+    process.exit(1);
+  }
+  fs.writeFileSync(
+    "README.md",
+    `${readme.slice(0, a + start.length)}\n${lines.join("\n")}\n${readme.slice(b)}`
+  );
+};
+
+// No results file means the run died before any test started (for example
+// the runner image or the browser install broke). Keeping the old table
+// would show stale Pass/Fail rows as if they were current.
 if (!fs.existsSync(resultsPath)) {
-  console.log(`No results at ${resultsPath}, leaving the README as it is.`);
+  writeTable([
+    "| Check | Status |",
+    "| --- | --- |",
+    "| All checks | ❌ Not run (the test run failed before the tests started, see the latest run in the Actions tab) |",
+  ]);
+  console.log(`No results at ${resultsPath}, marked "${section}" as not run.`);
   process.exit(0);
 }
 
@@ -61,17 +85,5 @@ const lines = [
     .map((r) => `| ${tidy(r.name)} | ${icon[r.status]} |`),
 ];
 
-const start = `<!-- status:${section}:start -->`;
-const end = `<!-- status:${section}:end -->`;
-const readme = fs.readFileSync("README.md", "utf8");
-const a = readme.indexOf(start);
-const b = readme.indexOf(end);
-if (a === -1 || b === -1) {
-  console.error(`Markers for "${section}" not found in README.md`);
-  process.exit(1);
-}
-fs.writeFileSync(
-  "README.md",
-  `${readme.slice(0, a + start.length)}\n${lines.join("\n")}\n${readme.slice(b)}`
-);
+writeTable(lines);
 console.log(`Updated "${section}" with ${rows.length} checks.`);

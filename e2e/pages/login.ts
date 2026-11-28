@@ -54,6 +54,15 @@ export class LoginPage {
     return this.page.getByRole("link", { name: "Login" });
   }
 
+  // False when the login page has no form because the session is already
+  // signed in and it redirected back to the map.
+  public async hasLoginForm(timeout = 8000) {
+    return this.emailInput
+      .waitFor({ state: "visible", timeout })
+      .then(() => true)
+      .catch(() => false);
+  }
+
   public get emailInput() {
     if (!this.loginPage) {
       throw new Error("Login page is not initialized");

@@ -12,7 +12,9 @@ on:
 
 jobs:
   compat-check:
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: it moved to Ubuntu 26.04 in November 2026 and Playwright
+    # cannot install Chromium there ("does not support chromium on ubuntu26.04").
+    runs-on: ubuntu-24.04
     permissions:
       contents: write # to commit the README status table
     timeout-minutes: 45 # 4 whole attempts of ~6 min each must fit, or the job is cancelled and the README table is never updated
