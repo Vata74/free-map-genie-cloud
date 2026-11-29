@@ -20,6 +20,21 @@ const initialState: CloudState = {
   user: null,
 };
 
+const PENDING_KEY = "fmgPendingGoogleToken";
+
+async function takePendingGoogleToken(): Promise<string | null> {
+  try {
+    const stored = (await browser.storage.local.get(PENDING_KEY))[PENDING_KEY] as
+      | { accessToken: string; savedAt: number }
+      | undefined;
+    if (!stored) return null;
+    await browser.storage.local.remove(PENDING_KEY);
+    return Date.now() - stored.savedAt < 60_000 ? stored.accessToken : null;
+  } catch {
+    return null;
+  }
+}
+
 export const fetchCloudStatusAsync = createAppAsyncThunk<
   { configured: boolean; user: CloudUser | null },
   void
@@ -27,6 +42,18 @@ export const fetchCloudStatusAsync = createAppAsyncThunk<
   try {
     const configured = await services.backend.cloudIsConfigured();
     if (!configured) return { configured, user: null };
+
+    // A Google sign-in that was cut short because the popup closed (Firefox).
+    const pendingToken = await takePendingGoogleToken();
+    if (pendingToken) {
+      try {
+        const user = await services.backend.cloudSignInWithGoogle(pendingToken);
+        return { configured, user };
+      } catch (e) {
+        toastr.error("Error", "Failed to sign in with Google");
+        logger.error("Failed to finish the Google sign-in", e);
+      }
+    }
 
     const user = await services.backend.cloudGetUser();
     return { configured, user };
@@ -68,6 +95,7 @@ export const cloudSignInWithGoogleAsync = createAppAsyncThunk<
 >("cloud/signInWithGoogle", async (_, { extra: { services } }) => {
   try {
     const accessToken = await services.background.getGoogleAuthToken();
+    await takePendingGoogleToken();
     return await services.backend.cloudSignInWithGoogle(accessToken);
   } catch (e) {
     toastr.error("Error", "Failed to sign in with Google");

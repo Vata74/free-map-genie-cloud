@@ -97,6 +97,13 @@ class BackgroundService {
       throw new Error("Google sign-in did not return an access token.");
     }
 
+    // Firefox closes the popup as soon as the Google window opens, which
+    // kills the code that was waiting for this token. Keep it for a minute so
+    // the popup can finish the sign-in the next time it opens.
+    await browser.storage.local.set({
+      fmgPendingGoogleToken: { accessToken, savedAt: Date.now() },
+    });
+
     return accessToken;
   }
 }
