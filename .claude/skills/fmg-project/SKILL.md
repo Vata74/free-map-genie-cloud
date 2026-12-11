@@ -67,12 +67,9 @@ Remotes: `fork` is `Vata74/free-map-genie-cloud` (ours), `nr2bj` is upstream. Th
 
 ## CI
 
-- `.github/workflows/compat-check.yml` (daily, the extension) and `cloud-sync-check.yml` (daily, cloud backup). Each runs its tests, then `scripts/update-readme-status.mjs` rewrites its table in the README between the `<!-- status:compat:start -->` or `<!-- status:cloud:start -->` markers and commits it as `github-actions[bot]` with `[skip ci]`. The table shows only Pass or Fail per check. If the login fails, every row says "Not run".
-- **When both checks are red, read the first failing step before guessing.** November 2026: (1) from Nov 10 the shared e2e login failed because rdr2map.com started sharing the mapgenie.io session: its "Login" now redirects straight back, with no form, so `e2e/helpers/auth.ts` only fills the rdr2map form when one appears (`LoginPage.hasLoginForm()`). (2) From Nov 22 every run died at "Install Playwright browsers" because `ubuntu-latest` became Ubuntu 26.04, which Playwright does not support: both workflows are pinned to `ubuntu-24.04`. Re-check this pin when Playwright is upgraded. `sign-firefox.yml` does not use Playwright and stays on `ubuntu-latest`.
-- If the results file is missing (the job died before any test), `scripts/update-readme-status.mjs` now writes a single "All checks: Not run" row instead of leaving the old rows, which used to show stale Pass/Fail data.
-- Runs retry (Playwright retries, plus up to 4 whole attempts) because mapgenie.io is sometimes slow from GitHub's runners.
-- To add a check, add a test with a human-readable title to `e2e/tests/features.spec.ts`. It shows up in the table by itself.
-- Trigger one by hand: `gh workflow run compat-check.yml --repo Vata74/free-map-genie-cloud`, then `gh run watch <id> --exit-status`.
+- The daily checks (`compat-check.yml`, `cloud-sync-check.yml`), the README status tables/badges and `scripts/update-readme-status.mjs` were removed on Dec 11, 2026 at the owner's request. Reason: MapGenie's Fastly protection started showing a CAPTCHA at the e2e login (Dec 9), so the daily runs could not pass, and a CAPTCHA solver was ruled out. The e2e tests still exist and run locally with `npx playwright test --project=chromium e2e/tests/features.spec.ts` (they need a login: a CAPTCHA may block it from a flagged IP). Only `sign-firefox.yml` remains as a workflow.
+- Idea if the checks ever come back: log in by hand once, store the cookies as a GitHub secret and have `e2e/helpers/auth.ts` use them instead of the login form (not built).
+- Earlier CI notes (Nov 2026: the rdr2map shared login and the Ubuntu 26.04 / Playwright problem; pin to `ubuntu-24.04`) are in the git history before this change.
 - Firestore free tier was checked in October 2026: about 15% of the daily write quota at peak and reads under 1%. No reason to move off Firebase.
 
 ## Local gotchas
