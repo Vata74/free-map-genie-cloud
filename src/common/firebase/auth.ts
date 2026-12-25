@@ -118,6 +118,13 @@ export async function signOutUser(): Promise<CloudUser | null> {
   }
 }
 
+// Also reports changes made by other tabs that share the session.
+export function onUserChange(callback: (user: CloudUser | null) => void) {
+  onAuthStateChanged(requireAuth(), (user) =>
+    callback(user && toCloudUser(user))
+  );
+}
+
 // Firebase Auth restores a persisted session asynchronously, so
 // `auth.currentUser` is unreliable immediately after init. This resolves
 // once the SDK has finished restoring (or confirmed there's nothing to

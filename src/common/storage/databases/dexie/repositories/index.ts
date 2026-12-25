@@ -8,6 +8,7 @@ import { PresetsOrderingRepositoryV1 } from "./presetsOrdering";
 import { NotesRepositoryV1 } from "./notes";
 import { BookmarksRepositoryV1 } from "./bookmarks";
 import { ProfilesRepositoryV1 } from "./profiles";
+import { CloudSyncRepository } from "./cloudSync";
 
 const legacyLocationsIndex = "[id+user_id], [game_id+user_id], user_id";
 const legacyCategoriesIndex = "[id+user_id], [game_id+user_id], user_id";
@@ -21,6 +22,7 @@ export {
   NotesRepositoryV1,
   BookmarksRepositoryV1,
   ProfilesRepositoryV1,
+  CloudSyncRepository,
 };
 
 export type { LocationModelV1 } from "./locations";
@@ -43,6 +45,7 @@ export class Repositories {
   public readonly notes: NotesRepositoryV1;
   public readonly bookmarks: BookmarksRepositoryV1;
   public readonly profiles: ProfilesRepositoryV1;
+  public readonly cloudSync: CloudSyncRepository;
 
   public constructor(dexie: Dexie) {
     this.dexie = dexie;
@@ -55,6 +58,7 @@ export class Repositories {
     this.notes = new NotesRepositoryV1(dexie);
     this.bookmarks = new BookmarksRepositoryV1(dexie);
     this.profiles = new ProfilesRepositoryV1(dexie);
+    this.cloudSync = new CloudSyncRepository(dexie);
 
     this.prepareStores();
   }
@@ -91,6 +95,9 @@ export class Repositories {
         await this.copyLegacyStore(tx, "locations", this.locations.tableName);
         await this.copyLegacyStore(tx, "categories", this.categories.tableName);
       });
+
+    // v3 only adds the cloud sync bookkeeping.
+    this.dexie.version(3).stores({ cloudSync: this.cloudSync.index });
   }
 
   private async copyLegacyStore(

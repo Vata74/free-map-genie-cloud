@@ -33,9 +33,10 @@ export class NotesRepositoryV1 extends AbstractRepository<NoteModelV1, string> {
       map_id: model.map_id,
       user_id: model.user_id,
       title: model.title,
-      description: model.description,
-      color: model.color,
-      category: model.category,
+      // Imported notes can lack these, and Firestore refuses undefined.
+      description: model.description ?? "",
+      color: model.color ?? null,
+      category: model.category ?? null,
       latitude: model.latitude,
       longitude: model.longitude,
       created_at: model.created_at,

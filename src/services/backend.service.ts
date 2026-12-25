@@ -2,6 +2,8 @@ import { nanoid } from "nanoid";
 import { DexieDatabase } from "@/common/storage/databases";
 import { Migrator } from "@/common/storage/migrator";
 import { CloudSync } from "@/common/storage/cloud/sync";
+import { isEmpty, notePlace } from "@/common/storage/cloud/merge";
+import { NotesRepositoryV1 } from "@/common/storage/databases/dexie/repositories/notes";
 import { createService, type ProxiedObject } from "@/common/messaging";
 import { getAuthToken, setAuthToken } from "@/common/mapgenie";
 
@@ -22,9 +24,14 @@ class BackendService {
   // survives the local browser storage being cleared. See
   // src/common/storage/cloud/sync.ts for the sync strategy.
   private readonly cloudSync = new CloudSync(
-    (key) => this.database.getData(key),
-    (key) => this.database.categoryFilters.get(key),
-    (key, cloud, filters) => this.database.mergeData(key, cloud, filters)
+    {
+      read: (key, session) => this.database.readForSync(key, session),
+      beginUpload: (...args) => this.database.beginUpload(...args),
+      isEmpty: async (key) => isEmpty(await this.database.getData(key)),
+      finish: (...args) => this.database.finishSync(...args),
+      replace: (keys, session, write) =>
+        this.database.replaceData(keys, session, write),
+    }
   );
 
   public cloudIsConfigured() {
@@ -68,7 +75,7 @@ class BackendService {
         const games = await this.database.export(profile.id);
         await Promise.all(
           Object.keys(games).map((gameId) =>
-            this.cloudSync.pushNow(new Key(Number(gameId), profile.id))
+            this.cloudSync.syncNow(new Key(Number(gameId), profile.id))
           )
         );
       })
@@ -187,7 +194,7 @@ class BackendService {
   }
 
   public async getData(key: Key) {
-    await this.cloudSync.pullIfNeeded(key);
+    await this.cloudSync.refresh(key);
     return this.database.getData(key);
   }
 
@@ -198,34 +205,36 @@ class BackendService {
   // Backs the "Copy progress from the current profile" checkbox when
   // creating a MapGenie native profile (see common/mapgenie/nativeProfiles.ts).
   public async copyProfileData(fromKey: Key, toKey: Key) {
-    await this.cloudSync.pullIfNeeded(fromKey);
+    await this.cloudSync.refresh(fromKey);
     // A copy has to be complete, so here it is worth the wait.
     await this.cloudSync.waitForLateData(fromKey);
     const data = await this.database.getData(fromKey);
     await this.database.setData(toKey, data);
-    this.cloudSync.schedulePush(toKey);
+    this.cloudSync.scheduleSync(toKey);
   }
 
   public async removeData(key: Key) {
-    await this.cloudSync.replace([key], () => this.database.removeData(key));
+    await this.cloudSync.replace([key], () =>
+      this.database.removeData(key)
+    );
   }
 
   public async markLocationFound(key: Key, locationId: number, found: boolean) {
     await this.database.locations.setFound(key, locationId, found);
     this.cloudSync.noteChange(key, "locations", [locationId], found);
-    this.cloudSync.schedulePush(key);
+    this.cloudSync.scheduleSync(key);
   }
 
   public async deleteLocations(key: Key, locationIds: number[]) {
-    await this.database.locations.deleteIds(key, locationIds);
     this.cloudSync.noteChange(key, "locations", locationIds, false);
-    this.cloudSync.schedulePush(key);
+    await this.database.locations.deleteIds(key, locationIds);
+    this.cloudSync.scheduleSync(key);
   }
 
   public async trackCategory(key: Key, categoryId: number, track: boolean) {
     await this.database.categories.setTracked(key, categoryId, track);
     this.cloudSync.noteChange(key, "categories", [categoryId], track);
-    this.cloudSync.schedulePush(key);
+    this.cloudSync.scheduleSync(key);
   }
 
   public async getCategoryFilters(key: Key) {
@@ -234,36 +243,75 @@ class BackendService {
 
   public async setCategoryFilters(key: Key, filters: Record<number, boolean>) {
     await this.database.categoryFilters.set(key, filters);
-    this.cloudSync.schedulePush(key);
+    this.cloudSync.scheduleSync(key);
   }
 
   public async addNote(key: Key, note: Omit<MG.Note, "id" | "created_at">) {
     const created_at = new Date().toISOString();
     const id = await this.database.notes.add(key, { ...note, created_at });
     const user_id = key.userId;
-    this.cloudSync.schedulePush(key);
+    this.cloudSync.scheduleSync(key);
     return { ...note, user_id, created_at, id };
   }
 
-  public async updateNote(id: string, updates: Partial<MG.Note>) {
-    await this.database.notes.update(id, updates);
-    this.schedulePushFor(await this.database.notes.table.get(id));
+  // `current` is the note as the page knows it. If another device deleted it in
+  // the meantime, editing it brings it back.
+  public async updateNote(
+    key: Key,
+    id: string,
+    updates: Partial<MG.Note>,
+    current?: MG.Note
+  ) {
+    // In one transaction, or a sync could delete the note halfway.
+    const { table } = this.database.notes;
+    await this.database.transaction("rw", table, async () => {
+      const existing = await this.findNote(key, id, current);
+      if (existing) {
+        await this.database.notes.update(existing.id, updates);
+      } else if (current) {
+        await this.database.notes.table.put({
+          ...NotesRepositoryV1.asNote({
+            ...current,
+            ...updates,
+            id,
+            game_id: key.gameId,
+            user_id: key.userId,
+          }),
+          game_id: key.gameId,
+          user_id: key.userId,
+        });
+      } else {
+        throw new Error("This note no longer exists");
+      }
+    });
+    this.cloudSync.scheduleSync(key);
   }
 
-  public async deleteNote(noteId: string) {
-    const note = await this.database.notes.table.get(noteId);
-    await this.database.notes.delete(noteId);
-    this.schedulePushFor(note, true);
+  public async deleteNote(key: Key, noteId: string, current?: MG.Note) {
+    const { table } = this.database.notes;
+    await this.database.transaction("rw", table, async () => {
+      const note = await this.findNote(key, noteId, current);
+      if (note) await this.database.notes.delete(note.id);
+    });
+    this.cloudSync.scheduleSync(key);
   }
 
-  private schedulePushFor(
-    row?: { game_id: number; user_id: number },
-    removed = false
+  // A sync can give a note the id that other devices use, while an open page
+  // still knows it by the old one.
+  private async findNote(key: Key, id: string, current?: MG.Note) {
+    const note = await this.database.notes.table.get(id);
+    if (note || !current) return note;
+    const place = notePlace(current);
+    return (await this.database.notes.get(key)).find(
+      (other) => notePlace(other) === place
+    );
+  }
+
+  private scheduleSyncFor(
+    row?: { game_id: number; user_id: number }
   ) {
     if (!row) return;
-    const key = new Key(row.game_id, row.user_id);
-    if (removed) this.cloudSync.noteRemoval(key);
-    this.cloudSync.schedulePush(key);
+    this.cloudSync.scheduleSync(new Key(row.game_id, row.user_id));
   }
 
   public async addPreset(
@@ -281,7 +329,7 @@ class BackendService {
 
         await this.reorderPresets(key, [...ordering, id]);
 
-        this.cloudSync.schedulePush(key);
+        this.cloudSync.scheduleSync(key);
         return { ...preset, order, id };
       }
     );
@@ -291,7 +339,7 @@ class BackendService {
     const preset = await this.database.presets.table.get(presetId);
     await this.database.presets.delete(presetId);
     await this.database.presetsOrdering.delete(presetId);
-    this.schedulePushFor(preset, true);
+    this.scheduleSyncFor(preset);
   }
 
   public async reorderPresets(key: Key, ordering: number[]) {
@@ -301,7 +349,7 @@ class BackendService {
     await this.database.presetsOrdering.set(key, [
       ...new Set([...ordering, ...stored]),
     ]);
-    this.cloudSync.schedulePush(key);
+    this.cloudSync.scheduleSync(key);
   }
 
   public async getBookmarks() {

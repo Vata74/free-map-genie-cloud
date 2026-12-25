@@ -236,6 +236,11 @@ export class Client {
     this.et.removeEventListener(event, listener as EventListener);
   }
 
+  // The note as this page knows it.
+  private findNote(id: string) {
+    return window.mapData?.notes?.find((note) => note.id === id);
+  }
+
   private registerHandlers() {
     if (!this.interceptor) return;
     if (!this.isLoggedIn) return;
@@ -317,7 +322,12 @@ export class Client {
       "/api/v1/user/notes/:id",
       async (ctx) => {
         logger.debug("Intercepted note update request", ctx);
-        await this.backend.updateNote(ctx.params.id, ctx.postData);
+        await this.backend.updateNote(
+          this.key,
+          ctx.params.id,
+          ctx.postData,
+          this.findNote(ctx.params.id)
+        );
         ctx.block();
       }
     );
@@ -326,7 +336,11 @@ export class Client {
       "/api/v1/user/notes/:id",
       async (ctx) => {
         logger.debug("Intercepted note delete request", ctx);
-        await this.backend.deleteNote(ctx.params.id);
+        await this.backend.deleteNote(
+          this.key,
+          ctx.params.id,
+          this.findNote(ctx.params.id)
+        );
         ctx.block();
       }
     );

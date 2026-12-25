@@ -3,6 +3,16 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
+// The long limits in the code must not keep the test process alive.
+for (const name of ["setTimeout", "setInterval"]) {
+  const real = globalThis[name];
+  globalThis[name] = (fn, ms, ...args) => {
+    const timer = real(fn, ms, ...args);
+    if (ms >= 3000) timer.unref();
+    return timer;
+  };
+}
+
 async function loadModule(relativePath, mocks = {}) {
   const result = await build({
     entryPoints: [fileURLToPath(new URL(relativePath, import.meta.url))],
