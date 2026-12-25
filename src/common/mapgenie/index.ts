@@ -18,6 +18,9 @@ export * as mapDataUtils from "./data";
  * We simply append ready to the script URL and re-insert it into the DOM.
  * The background script will allow it to load this time.
  */
+// The script neither loaded nor failed in time. It may still run later.
+export class MapgenieScriptStalledError extends Error {}
+
 export const activateBlockedMapgenieScript = async (name: MapgenieScriptName) => {
   await waitForBody();
 
@@ -31,8 +34,16 @@ export const activateBlockedMapgenieScript = async (name: MapgenieScriptName) =>
 
   const src = getReadyScriptUrl(ogScript.src);
 
+  let stalled = false;
   const load = () =>
     new Promise<void>((resolve, reject) => {
+      setTimeout(() => {
+        stalled = true;
+        reject(
+          new MapgenieScriptStalledError(`MapGenie script did not answer: ${src}`)
+        );
+      }, 60000);
+
       const script = document.createElement("script");
       script.src = src;
       script.async = false;
@@ -52,6 +63,9 @@ export const activateBlockedMapgenieScript = async (name: MapgenieScriptName) =>
   try {
     await load();
   } catch (error) {
+    // A stalled script may still run later, and it must not run twice.
+    if (stalled) throw error;
+
     // One dropped request should not cost the whole map.
     logger.warn("MapGenie script failed to load, trying once more.", error);
     await new Promise((resolve) => setTimeout(resolve, 1500));

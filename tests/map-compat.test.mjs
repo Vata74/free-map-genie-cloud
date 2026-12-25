@@ -42,9 +42,9 @@ const { MapPage } = await loadModule("../src/contexts/page/pages/map/index.ts", 
   "../page": "export class Page {}",
   "./ui": "export class UI {}",
   "@/common/client": "export class Client {}",
-  "@/common/mapgenie": "export const activateBlockedMapgenieScript = async () => true; export const mapDataUtils = {}; export const fixMapLinks = async () => {}; export const getNativeProfiles = () => []; export const getActiveNativeProfileId = () => null;",
+  "@/common/mapgenie": "export class MapgenieScriptStalledError extends Error {} export const activateBlockedMapgenieScript = async () => true; export const mapDataUtils = {}; export const fixMapLinks = async () => {}; export const getNativeProfiles = () => []; export const getActiveNativeProfileId = () => null;",
   "@/common/object": "export const waitForProperty = async (obj, key) => obj[key];",
-  "@/common/mapgenie/mapLoadError": "export const showMapLoadError = () => {}; export const showProMarkersNotice = () => {};",
+  "@/common/mapgenie/mapLoadError": "export const showMapLoadError = () => {}; export const showProMarkersNotice = () => {}; export const showLateDataNotice = () => {};",
   "@/common/mapgenie/mapDataResponse": "export const prepareMapDataResponseOverride = () => {};",
   "@/common/mapgenie/proMarkers": "export const fetchProLocations = async () => [];",
   "lazy-get-decorator": "export const LazyGetter = () => () => {};",
@@ -222,6 +222,7 @@ test("saved data that arrives after the boot limit does not crash the page", asy
   let arrive;
   f.page.client = {
     migrate: async () => {},
+    waitForLateData: async () => false,
     getData: () => new Promise((resolve) => {
       arrive = () => resolve({ locations: { 1: true, 2: true }, notes: [], presets: [], trackedCategoryIds: [] });
     }),
@@ -239,8 +240,11 @@ test("saved data that arrives after the boot limit does not crash the page", asy
   await f.page.restoreSavedLocations();
   assert.deepEqual(f.visual, []);
 
+  // Marked by the user while the saved data was still on its way.
+  window.user.locations[3] = true;
   arrive();
   await f.page.userDataLoading;
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(f.visual, [[1, true], [2, true]]);
+  assert.deepEqual(window.user.locations, { 1: true, 2: true, 3: true });
 });

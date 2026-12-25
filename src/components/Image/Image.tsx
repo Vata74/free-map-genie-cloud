@@ -14,14 +14,15 @@ export const Image = ({
   draggable,
 }: Image.Props) => {
   const [success, setSuccess] = React.useState(true);
-  const [url, setUrl] = React.useState(typeof src === "string" ? src : src.url);
+  const [url, setUrl] = React.useState(typeof src === "string" ? src : src?.url);
 
   if (!success && hideOnFail) {
     return null;
   }
 
   const onError = () => {
-    if (typeof src === "string") {
+    // Bookmarks saved by older versions can lack a preview.
+    if (typeof src === "string" || !src) {
       setSuccess(false);
       return;
     }

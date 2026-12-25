@@ -59,3 +59,37 @@ export const showProMarkersNotice = () => {
   notice.append(message, close);
   document.body.append(notice);
 };
+
+// The saved data came in after the map had started. It is safe on the device,
+// the map just can't show all of it until it starts again.
+export const showLateDataNotice = () => {
+  if (document.getElementById("fmg-late-data-notice")) return;
+
+  const notice = document.createElement("section");
+  notice.id = "fmg-late-data-notice";
+  notice.setAttribute("role", "status");
+  Object.assign(notice.style, {
+    position: "fixed", top: "16px", left: "50%", transform: "translateX(-50%)",
+    zIndex: "2147483647", width: "min(480px, calc(100vw - 32px))",
+    boxSizing: "border-box", padding: "16px", background: "#202020",
+    color: "#fff", border: "1px solid #c9a227", borderRadius: "4px",
+    font: "14px/1.5 sans-serif",
+  });
+  const message = document.createElement("p");
+  message.textContent =
+    "Some of your saved progress took a while to load. Reload the page to see all of it.";
+  message.style.margin = "0 0 12px";
+
+  const reload = document.createElement("button");
+  reload.textContent = "Reload";
+  reload.type = "button";
+  reload.addEventListener("click", () => window.location.reload());
+  const close = document.createElement("button");
+  close.textContent = "Close";
+  close.type = "button";
+  close.style.marginLeft = "8px";
+  close.addEventListener("click", () => notice.remove());
+
+  notice.append(message, reload, close);
+  document.body.append(notice);
+};

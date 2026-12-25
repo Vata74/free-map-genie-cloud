@@ -16,9 +16,8 @@ const validateBookmark: (
 ) => asserts bookmark is Omit<Bookmark, "pageType" | "createdAt"> = (
   bookmark
 ) => {
-  const missing = Object.entries(bookmark)
-    .map(([name, element]) => (element ? name : null))
-    .filter((name) => name === null)
+  const missing = (["url", "title", "preview"] as const)
+    .filter((name) => !bookmark[name])
     .join(", ");
 
   if (missing) {
@@ -78,13 +77,8 @@ export interface PageState {
 }
 
 export class PageService {
-  private readonly failed: boolean;
-  private readonly page: Page;
-
-  constructor({ failed, page }: PageState) {
-    this.failed = failed;
-    this.page = page;
-  }
+  // Provided before the page has finished starting, so `failed` can change.
+  constructor(private readonly state: PageState) {}
 
   public async createBookmark(): Promise<Bookmark> {
     // Only needs the page's own metadata, so it works even if the map failed.
@@ -93,25 +87,14 @@ export class PageService {
     const params = new URLSearchParams(window.location.search);
     const fmgMapId = params.get("fmgMapId");
 
-    const mapId = fmgMapId ?? window.mapData?.map.id;
-
-    // Fetch map data if mapId is available
-    if (mapId) {
-      // Validate map ID matches
-      const map = window.mapData!.map;
-      if (mapId != map.id) {
-        throw new Error("Map ID mismatch");
-      }
-
-      const game = window.game!;
-
+    // The map's own details make a nicer bookmark, but it may not have loaded,
+    // or the page may still hold the original map instead of the requested one.
+    const map = window.mapData?.map;
+    const game = window.game;
+    if (map && game && (fmgMapId === null || Number(fmgMapId) === map.id)) {
       preview = getPreviewForMap(preview);
-
-      if (game.title !== map.title) {
-        title = game.title + " | " + map.title;
-      } else {
-        title = game.title;
-      }
+      title =
+        game.title !== map.title ? game.title + " | " + map.title : game.title;
     }
 
     // Append fmgMapId to URL if present
@@ -132,13 +115,13 @@ export class PageService {
   }
 
   public async getInfo(): Promise<Record<string, any>> {
-    if (this.failed) {
+    if (this.state.failed) {
       return {
         state: "crashed",
       };
     }
 
-    const info = await this.page.info();
+    const info = await this.state.page.info();
     return {
       pageType: await getPageType(),
       state: "running",

@@ -29,7 +29,7 @@ export const Header = () => {
       window.close();
     } else if (e.button === 0) {
       await BrowserUtils.openInActiveTab("https://mapgenie.io");
-      window.close();
+      dispatch(closeWindowAsync());
     }
   };
 

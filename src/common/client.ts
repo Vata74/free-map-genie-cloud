@@ -90,10 +90,10 @@ export class Client {
     this.loginFromGame(matchedGame.id);
   }
 
-  public async installInterceptor() {
+  public async installInterceptor(timeout?: number) {
     if (this.interceptor) return;
     if (!this.isLoggedIn) throw new Error("Client is not logged in");
-    const axios = await waitForProperty(window, "axios");
+    const axios = await waitForProperty(window, "axios", timeout);
     this.interceptor = new AxiosInterceptor(axios!);
     this.registerHandlers();
   }
@@ -130,6 +130,11 @@ export class Client {
     };
   }
 
+  // True once more saved data arrived than getData() could return in time.
+  public async waitForLateData() {
+    return this.backend.waitForLateCloudData(this.key);
+  }
+
   public async storageRequestPersist() {
     const isPersistend = await this.backend.isStoragePersisted();
     if (isPersistend) return true;
@@ -159,7 +164,9 @@ export class Client {
     }
 
     //Invert IDs to avoid conflicts with local saved presets
-    return (Array.isArray(presets) ? presets : []).map((preset) => ({
+    return (Array.isArray(presets) ? presets : [])
+      .filter((preset) => typeof preset?.id === "number")
+      .map((preset) => ({
       ...preset,
       id: -Math.abs(preset.id),
     }));

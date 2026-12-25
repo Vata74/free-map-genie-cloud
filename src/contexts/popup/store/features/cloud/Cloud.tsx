@@ -73,7 +73,11 @@ export const Cloud = ({}: Cloud.Props) => {
           <>
             <div className={style.status}>
               <FontIcon icon="cloud" className={style.icon} />
-              <span className={style.email}>Cloud backup active (not linked)</span>
+              <span className={style.email}>
+                {user
+                  ? "Cloud backup active (not linked)"
+                  : "Cloud not reachable right now"}
+              </span>
             </div>
             <div className={style.form}>
               <input
@@ -112,8 +116,10 @@ export const Cloud = ({}: Cloud.Props) => {
                 Continue with Google
               </Button>
               <p className={style.hint}>
-                Your data is already backed up to the cloud automatically on
-                this device. Link a Google or email account only if you want
+                {user
+                  ? "Your data is already backed up to the cloud automatically on this device."
+                  : "Your data is saved on this device and will be backed up once the cloud can be reached."}{" "}
+                Link a Google or email account only if you want
                 to access it from another device too.
               </p>
             </div>

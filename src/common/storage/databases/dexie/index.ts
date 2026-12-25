@@ -7,6 +7,7 @@ import { ExportHelper } from "./exportHelper";
 import type { Database } from "../database";
 import type { Key } from "../../key";
 import type { UserData } from "../../format";
+import { findMissing } from "../../cloud/merge";
 
 export class DexieDatabase implements Database {
   private readonly dexie = new Dexie("fmg:database");
@@ -91,7 +92,9 @@ export class DexieDatabase implements Database {
       this.presetsOrdering.table,
       this.notes.table,
       async () => {
-        const locationIds = Object.keys(data.locations).map(Number);
+        const locationIds = Object.keys(data.locations)
+          .map(Number)
+          .filter((id) => data.locations[id]);
 
         await Promise.all([
           this.locations.set(key, locationIds),
@@ -99,6 +102,80 @@ export class DexieDatabase implements Database {
           this.setPresets(key, data.presets, data.presetOrdering),
           this.notes.set(key, data.notes),
         ]);
+      }
+    );
+  }
+
+  // Adds what `cloud` has and this device lacks. Reading and writing in one
+  // transaction keeps other tabs, imports and new marks from slipping between.
+  public async mergeData(
+    key: Key,
+    cloud: UserData,
+    cloudFilters: Record<number, boolean> = {}
+  ) {
+    return this.dexie.transaction(
+      "rw",
+      [
+        this.locations.table,
+        this.categories.table,
+        this.categoryFilters.table,
+        this.presets.table,
+        this.presetsOrdering.table,
+        this.notes.table,
+      ],
+      async () => {
+        const local = await this.getData(key);
+        const missing = findMissing(cloud, local);
+        const scope = { game_id: key.gameId, user_id: key.userId };
+
+        await this.locations.table.bulkPut(
+          missing.locations.map((id) => ({ ...scope, id }))
+        );
+        await this.categories.table.bulkPut(
+          missing.trackedCategoryIds.map((id) => ({ ...scope, id }))
+        );
+
+        for (const note of missing.notes) {
+          // The id may be taken by another game or profile on this device.
+          const taken = await this.notes.table.get(note.id);
+          const { id, ...rest } = note;
+          if (taken) await this.notes.add(key, rest);
+          else await this.notes.table.add({ ...rest, id, ...scope });
+        }
+
+        const presetIds = missing.presetIds;
+        for (const { id, title, categories } of missing.presets) {
+          presetIds.set(id, await this.presets.add(key, { title, categories }));
+        }
+
+        const known = new Set([
+          ...local.presets.map((preset) => preset.id),
+          ...presetIds.values(),
+        ]);
+        const ordering = [
+          ...new Set([
+            ...local.presetOrdering,
+            // Negative ids are MapGenie's own presets. Any other id without a
+            // preset is a leftover that could belong to another game here.
+            ...cloud.presetOrdering
+              .map((id) => presetIds.get(id) ?? id)
+              .filter((id) => id < 0 || known.has(id)),
+          ]),
+        ];
+        if (ordering.length > local.presetOrdering.length) {
+          await this.presetsOrdering.set(key, ordering);
+        }
+
+        const localFilters = await this.categoryFilters.get(key);
+        await this.categoryFilters.set(key, { ...cloudFilters, ...localFilters });
+
+        return (
+          missing.locations.length +
+            missing.trackedCategoryIds.length +
+            missing.notes.length +
+            missing.presets.length >
+          0
+        );
       }
     );
   }

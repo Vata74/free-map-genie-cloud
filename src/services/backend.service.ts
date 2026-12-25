@@ -23,9 +23,8 @@ class BackendService {
   // src/common/storage/cloud/sync.ts for the sync strategy.
   private readonly cloudSync = new CloudSync(
     (key) => this.database.getData(key),
-    (key, data) => this.database.setData(key, data),
     (key) => this.database.categoryFilters.get(key),
-    (key, filters) => this.database.categoryFilters.set(key, filters)
+    (key, cloud, filters) => this.database.mergeData(key, cloud, filters)
   );
 
   public cloudIsConfigured() {
@@ -150,14 +149,15 @@ class BackendService {
       notes: MG.Note[];
     }
   ) {
-    await this.database.setData(key, {
-      locations: Object.fromEntries(data.locations.map((id) => [id, true])),
-      trackedCategoryIds: data.trackedCategoryIds,
-      notes: data.notes,
-      presetOrdering: [],
-      presets: [],
-    });
-    this.cloudSync.schedulePush(key);
+    await this.cloudSync.replace([key], () =>
+      this.database.setData(key, {
+        locations: Object.fromEntries(data.locations.map((id) => [id, true])),
+        trackedCategoryIds: data.trackedCategoryIds,
+        notes: data.notes,
+        presetOrdering: [],
+        presets: [],
+      })
+    );
   }
 
   public async import(games: Record<number, UserData>) {
@@ -166,13 +166,9 @@ class BackendService {
       throw new Error("No active user profile found");
     }
 
-    await this.database.import(user.id, games);
-    this.uploadInBackground(
-      Promise.all(
-        Object.keys(games).map((gameId) =>
-          this.cloudSync.pushNow(new Key(Number(gameId), user.id))
-        )
-      )
+    await this.cloudSync.replace(
+      Object.keys(games).map((gameId) => new Key(Number(gameId), user.id)),
+      () => this.database.import(user.id, games)
     );
   }
 
@@ -195,33 +191,40 @@ class BackendService {
     return this.database.getData(key);
   }
 
+  public async waitForLateCloudData(key: Key) {
+    return this.cloudSync.waitForLateData(key);
+  }
+
   // Backs the "Copy progress from the current profile" checkbox when
   // creating a MapGenie native profile (see common/mapgenie/nativeProfiles.ts).
   public async copyProfileData(fromKey: Key, toKey: Key) {
     await this.cloudSync.pullIfNeeded(fromKey);
+    // A copy has to be complete, so here it is worth the wait.
+    await this.cloudSync.waitForLateData(fromKey);
     const data = await this.database.getData(fromKey);
     await this.database.setData(toKey, data);
     this.cloudSync.schedulePush(toKey);
   }
 
   public async removeData(key: Key) {
-    await this.database.removeData(key);
-    // Not a normal push: that could bring the deleted data back from the cloud.
-    this.uploadInBackground(this.cloudSync.pushNow(key));
+    await this.cloudSync.replace([key], () => this.database.removeData(key));
   }
 
   public async markLocationFound(key: Key, locationId: number, found: boolean) {
     await this.database.locations.setFound(key, locationId, found);
+    this.cloudSync.noteChange(key, "locations", [locationId], found);
     this.cloudSync.schedulePush(key);
   }
 
   public async deleteLocations(key: Key, locationIds: number[]) {
     await this.database.locations.deleteIds(key, locationIds);
+    this.cloudSync.noteChange(key, "locations", locationIds, false);
     this.cloudSync.schedulePush(key);
   }
 
   public async trackCategory(key: Key, categoryId: number, track: boolean) {
     await this.database.categories.setTracked(key, categoryId, track);
+    this.cloudSync.noteChange(key, "categories", [categoryId], track);
     this.cloudSync.schedulePush(key);
   }
 
@@ -243,11 +246,24 @@ class BackendService {
   }
 
   public async updateNote(id: string, updates: Partial<MG.Note>) {
-    return this.database.notes.update(id, updates);
+    await this.database.notes.update(id, updates);
+    this.schedulePushFor(await this.database.notes.table.get(id));
   }
 
   public async deleteNote(noteId: string) {
-    return this.database.notes.delete(noteId);
+    const note = await this.database.notes.table.get(noteId);
+    await this.database.notes.delete(noteId);
+    this.schedulePushFor(note, true);
+  }
+
+  private schedulePushFor(
+    row?: { game_id: number; user_id: number },
+    removed = false
+  ) {
+    if (!row) return;
+    const key = new Key(row.game_id, row.user_id);
+    if (removed) this.cloudSync.noteRemoval(key);
+    this.cloudSync.schedulePush(key);
   }
 
   public async addPreset(
@@ -272,12 +288,19 @@ class BackendService {
   }
 
   public async deletePreset(presetId: number) {
+    const preset = await this.database.presets.table.get(presetId);
     await this.database.presets.delete(presetId);
     await this.database.presetsOrdering.delete(presetId);
+    this.schedulePushFor(preset, true);
   }
 
   public async reorderPresets(key: Key, ordering: number[]) {
-    await this.database.presetsOrdering.set(key, ordering);
+    // The page may have opened before all presets were loaded. Keep the order
+    // of the ones it doesn't know about.
+    const stored = await this.database.presetsOrdering.get(key);
+    await this.database.presetsOrdering.set(key, [
+      ...new Set([...ordering, ...stored]),
+    ]);
     this.cloudSync.schedulePush(key);
   }
 

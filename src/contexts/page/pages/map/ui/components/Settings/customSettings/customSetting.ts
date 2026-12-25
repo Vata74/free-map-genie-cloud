@@ -37,7 +37,7 @@ export abstract class CustomSetting {
         if (this.applicable) {
           await this.withTimeout(
             Promise.resolve().then(() => this.load()),
-            5000,
+            MAP_START_TIMEOUT_MS,
             `Loading setting "${this.label}"`
           );
         }
@@ -135,7 +135,7 @@ export abstract class CustomSetting {
   }
 
   protected async waitForGameId() {
-    await waitForProperty(window, "game");
+    await waitForProperty(window, "game", MAP_START_TIMEOUT_MS);
     return window.game!.id;
   }
 

@@ -2,7 +2,10 @@ import { Page } from "../page";
 import { UI } from "./ui";
 
 import { Client } from "@/common/client";
-import { activateBlockedMapgenieScript } from "@/common/mapgenie";
+import {
+  activateBlockedMapgenieScript,
+  MapgenieScriptStalledError,
+} from "@/common/mapgenie";
 import { mapDataUtils } from "@/common/mapgenie";
 import { waitForProperty } from "@/common/object";
 
@@ -12,7 +15,11 @@ import {
   getActiveNativeProfileId,
 } from "@/common/mapgenie";
 import { LazyGetter } from "lazy-get-decorator";
-import { showMapLoadError, showProMarkersNotice } from "@/common/mapgenie/mapLoadError";
+import {
+  showLateDataNotice,
+  showMapLoadError,
+  showProMarkersNotice,
+} from "@/common/mapgenie/mapLoadError";
 import { prepareMapDataResponseOverride } from "@/common/mapgenie/mapDataResponse";
 import { fetchProLocations } from "@/common/mapgenie/proMarkers";
 
@@ -22,6 +29,7 @@ export class MapPage extends Page {
   private savedLocationsForRestore?: Record<string, boolean>;
   private userDataLoading?: Promise<void>;
   private userDataLate = false;
+  private missedUserData = false;
 
   private async withTimeout<T>(
     promise: Promise<T>,
@@ -145,6 +153,12 @@ export class MapPage extends Page {
       data.trackedCategoryIds
     );
 
+    this.missedUserData =
+      this.userDataLate &&
+      (filteredNotes.length > 0 ||
+        data.trackedCategoryIds.length > 0 ||
+        data.presets.some(({ id }) => id > 0));
+
     window.mapData!.notes = filteredNotes;
     window.mapData!.presets = data.presets;
 
@@ -229,7 +243,9 @@ export class MapPage extends Page {
     }
   }
 
-  private async syncSavedLocationsToMap() {
+  // `late`: the user may already have marked things that the saved data, read
+  // earlier, doesn't include. Only add to what is shown then.
+  private async syncSavedLocationsToMap(late = false) {
     try {
       await this.waitForMapStyle();
     } catch (err) {
@@ -261,8 +277,10 @@ export class MapPage extends Page {
     // and pre-populating it would suppress the counter update for restored IDs.
     if (this.savedLocationsForRestore && window.user) {
       window.user.locations ??= {};
-      for (const id of Object.keys(window.user.locations)) {
-        delete window.user.locations[id];
+      if (!late) {
+        for (const id of Object.keys(window.user.locations)) {
+          delete window.user.locations[id];
+        }
       }
       for (const id of locationIds) window.user.locations[id] = true;
       this.savedLocationsForRestore = undefined;
@@ -289,9 +307,9 @@ export class MapPage extends Page {
   // The map is already usable here, so a problem while restoring markers must
   // not be reported as a crashed page.
   private async restoreSavedLocations() {
-    const sync = async () => {
+    const sync = async (late = false) => {
       try {
-        await this.syncSavedLocationsToMap();
+        await this.syncSavedLocationsToMap(late);
       } catch (err) {
         logger.error("Could not restore saved FMG locations.", err);
       }
@@ -302,10 +320,21 @@ export class MapPage extends Page {
     // The saved data missed the boot. Apply it as soon as it arrives.
     if (this.userDataLate) {
       void this.userDataLoading?.then(
-        () => this.savedLocationsForRestore && sync(),
+        async () => {
+          if (this.savedLocationsForRestore) await sync(true);
+          // Notes, presets and tracked categories are only read by MapGenie while it starts.
+          if (this.missedUserData) showLateDataNotice();
+        },
         () => {}
       );
     }
+
+    void (async () => {
+      await this.userDataLoading;
+      if (await this.client.waitForLateData()) showLateDataNotice();
+    })().catch((err) => {
+      logger.debug("Could not check for late cloud data.", err);
+    });
   }
 
   private lockValue(obj: object, key: PropertyKey, value: unknown) {
@@ -531,7 +560,8 @@ export class MapPage extends Page {
     }
   }
 
-  // Returns false when the map can't start at all, so nobody waits for it.
+  // Throws when the map can't start at all. Returns false when it is just not
+  // running yet, so the page doesn't stay covered while waiting for it.
   private async activateMapScript(): Promise<boolean> {
     if (window.mapManager) return true;
 
@@ -544,18 +574,18 @@ export class MapPage extends Page {
     try {
       activated = await activateBlockedMapgenieScript("map");
     } catch (error) {
-      logger.error("MapGenie map script could not be downloaded.", error);
       showMapLoadError();
-      return false;
+      // It may still start, and then progress has to be saved as usual.
+      if (error instanceof MapgenieScriptStalledError) return false;
+      throw error;
     }
     if (!activated) {
       // No script tag to replay: the page either never requested map.js or the
       // tag was removed. Nothing else in the boot flow can recover this.
-      logger.error(
+      showMapLoadError();
+      throw new Error(
         `MapGenie map script tag not found (tags=${tagCount}); the map cannot boot.`
       );
-      showMapLoadError();
-      return false;
     }
 
     try {
@@ -572,15 +602,16 @@ export class MapPage extends Page {
         error
       );
       showMapLoadError();
+      return false;
     }
     return true;
   }
 
-  private async installRequestInterceptor() {
+  private async installRequestInterceptor(timeout: number) {
     try {
       await this.withTimeout(
-        this.client.installInterceptor(),
-        10000,
+        this.client.installInterceptor(timeout),
+        timeout,
         "FMG request interceptor installation"
       );
     } catch (err) {
@@ -634,8 +665,10 @@ export class MapPage extends Page {
       this.client.loginFromMap();
 
       this.userDataLoading = (async () => {
-        // Request persistend storage
-        await this.client.storageRequestPersist();
+        // Request persistent storage. Nice to have, never worth waiting for.
+        this.client.storageRequestPersist().catch((err) => {
+          logger.debug("Could not request persistent storage.", err);
+        });
 
         // Load user data
         await this.loadUserData();
@@ -657,11 +690,17 @@ export class MapPage extends Page {
     this.lockProData();
 
     logger.log("Map boot: replaying the map script.");
-    if (!(await this.activateMapScript())) {
-      this.restoreFmgMapId();
-      return;
-    }
+    const started = await this.activateMapScript();
 
+    const finish = this.finishBoot(started ? 10000 : 600000);
+    if (started) {
+      await finish;
+    } else {
+      finish.catch((err) => logger.error("Map boot could not finish.", err));
+    }
+  }
+
+  private async finishBoot(interceptorTimeout: number) {
     // Must be registered before the interceptor goes live: installRequestInterceptor()
     // is what lets a marked-location PUT reach the Client and emit "locationMarked"
     // internally, and that emit only reaches whichever listeners are already
@@ -670,7 +709,7 @@ export class MapPage extends Page {
     // and was silently lost.
     this.setupEventListeners();
 
-    await this.installRequestInterceptor();
+    await this.installRequestInterceptor(interceptorTimeout);
     await this.restoreSavedLocations();
 
     try {

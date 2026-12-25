@@ -1,5 +1,6 @@
 import { BrowserUtils } from "@/utils/browser.utils";
 import { useAppDispatch } from "@/contexts/popup/hooks";
+import { closeWindowAsync } from "../app/appSlice";
 import { setBookmarkTitle, removeBookmarkTitle } from "./bookmarksSlice";
 
 import { Image } from "@/components/Image";
@@ -19,7 +20,7 @@ export const Bookmark = ({ bookmark, overlay }: Bookmark.Props) => {
       window.close();
     } else if (e.button === 0) {
       await BrowserUtils.openInActiveTab(url);
-      window.close();
+      dispatch(closeWindowAsync());
     }
   };
 

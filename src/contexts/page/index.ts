@@ -7,7 +7,7 @@ import {
   type PageType,
 } from "@/common/mapgenie";
 
-import pageService from "@/services/page.service";
+import pageService, { type PageState } from "@/services/page.service";
 import extensionService from "@/services/extension.service";
 import backendService from "@/services/backend.service";
 
@@ -119,15 +119,14 @@ const initializeBackendUserState = async (
 
 export default defineUnlistedScript(async () => {
   const extension = extensionService.use();
-  let failed: boolean = false;
   let pageType: PageType = "unknown";
-  let pageScript: Awaited<ReturnType<typeof getPageScript>> = null;
+  let state: PageState | null = null;
 
   try {
     const backend = backendService.use();
 
     pageType = await getPageType();
-    pageScript = await getPageScript(pageType);
+    const pageScript = await getPageScript(pageType);
 
     if (!pageScript) return;
 
@@ -141,18 +140,18 @@ export default defineUnlistedScript(async () => {
     MapgenieAdBlocker.start();
     MapgenieAdBlocker.removePrivacyPopup();
 
+    // The popup and bookmarks must not have to wait for a slow map.
+    state = { failed: false, page: pageScript };
+    pageService.provide(state);
+
     await pageScript.start();
 
     logger.log(`Page ${pageType} script initialized.`);
   } catch (err) {
-    failed = true;
+    if (state) state.failed = true;
 
     logger.error(`Page ${pageType} script failed to initialize.`, err);
   } finally {
     await extension.unmountLoadingOverlay();
-  }
-
-  if (pageScript) {
-    pageService.provide({ failed, page: pageScript });
   }
 });

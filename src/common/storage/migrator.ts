@@ -11,7 +11,8 @@ export class Migrator {
 
     if (await local.hasData(key)) {
       const data = await local.getData(key);
-      await this.dexie.setData(key, data);
+      // Add to what is there: the user may already have marked something new.
+      await this.dexie.mergeData(key, data);
       await local.removeData(key);
     }
   }
