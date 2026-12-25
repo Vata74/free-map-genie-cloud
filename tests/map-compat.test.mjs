@@ -204,3 +204,43 @@ test("an explicitly empty runtime map does not restore stale page markers", asyn
   assert.deepEqual(f.visual, []);
   assert.deepEqual(f.actions, []);
 });
+
+// Issue 102: on a slow connection the saved data missed the 5 s limit, and the
+// missing values were locked as undefined, which crashed the whole page.
+test("saved data that arrives after the boot limit does not crash the page", async () => {
+  const f = fixture();
+  window.user.locations = undefined;
+  window.user.trackedCategoryIds = undefined;
+  window.mapData.map = { id: 10 };
+  window.mapData.categories = {};
+  delete window.mapData.notes;
+  delete window.mapData.presets;
+  f.state.map.locationsById = { 1: {}, 2: {}, 3: {} };
+  f.state.user.foundLocations = {};
+  f.page.savedLocationsForRestore = undefined;
+
+  let arrive;
+  f.page.client = {
+    migrate: async () => {},
+    getData: () => new Promise((resolve) => {
+      arrive = () => resolve({ locations: { 1: true, 2: true }, notes: [], presets: [], trackedCategoryIds: [] });
+    }),
+  };
+  f.page.userDataLoading = f.page.loadUserData();
+  f.page.userDataLate = true;
+  await new Promise((resolve) => setImmediate(resolve));
+
+  f.page.lockProData();
+  assert.deepEqual(window.user.locations, {});
+  assert.deepEqual(window.user.trackedCategoryIds, []);
+  assert.deepEqual(window.mapData.notes, []);
+  assert.deepEqual(window.mapData.presets, []);
+
+  await f.page.restoreSavedLocations();
+  assert.deepEqual(f.visual, []);
+
+  arrive();
+  await f.page.userDataLoading;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(f.visual, [[1, true], [2, true]]);
+});

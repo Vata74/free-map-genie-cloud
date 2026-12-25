@@ -38,19 +38,19 @@ class BackendService {
 
   public async cloudSignUp(email: string, password: string) {
     const user = await this.cloudSync.signUp(email, password);
-    await this.pushAllLocalDataToCloud();
+    this.uploadInBackground(this.pushAllLocalDataToCloud());
     return user;
   }
 
   public async cloudSignIn(email: string, password: string) {
     const user = await this.cloudSync.signIn(email, password);
-    await this.pushAllLocalDataToCloud();
+    this.uploadInBackground(this.pushAllLocalDataToCloud());
     return user;
   }
 
   public async cloudSignInWithGoogle(accessToken: string) {
     const user = await this.cloudSync.signInWithGoogle(accessToken);
-    await this.pushAllLocalDataToCloud();
+    this.uploadInBackground(this.pushAllLocalDataToCloud());
     return user;
   }
 
@@ -74,6 +74,15 @@ class BackendService {
         );
       })
     );
+  }
+
+  // Firestore only confirms a write once the server answers, which may never
+  // happen on a blocked or offline network. The data is already saved locally,
+  // so nobody should be left looking at a spinner because of it.
+  private uploadInBackground(upload: Promise<unknown>) {
+    upload.catch((err) => {
+      logger.error("Failed to push cloud data.", err);
+    });
   }
 
   public cloudSignOut() {
@@ -158,9 +167,11 @@ class BackendService {
     }
 
     await this.database.import(user.id, games);
-    await Promise.all(
-      Object.keys(games).map((gameId) =>
-        this.cloudSync.pushNow(new Key(Number(gameId), user.id))
+    this.uploadInBackground(
+      Promise.all(
+        Object.keys(games).map((gameId) =>
+          this.cloudSync.pushNow(new Key(Number(gameId), user.id))
+        )
       )
     );
   }
@@ -195,7 +206,8 @@ class BackendService {
 
   public async removeData(key: Key) {
     await this.database.removeData(key);
-    this.cloudSync.schedulePush(key);
+    // Not a normal push: that could bring the deleted data back from the cloud.
+    this.uploadInBackground(this.cloudSync.pushNow(key));
   }
 
   public async markLocationFound(key: Key, locationId: number, found: boolean) {

@@ -18,6 +18,21 @@ export class BrowserUtils {
     return tab?.id;
   }
 
+  // Some Android browsers have no "selected tab" for the popup and reject
+  // tabs.update() without an id, so fall back to a new tab.
+  public static async openInActiveTab(url: string) {
+    try {
+      const id = await this.getActiveTabId();
+      if (id !== undefined) {
+        await browser.tabs.update(id, { url });
+        return;
+      }
+    } catch (err) {
+      logger.warn("Could not reuse the active tab, opening a new one.", err);
+    }
+    await browser.tabs.create({ url });
+  }
+
   public static async getURL(path: string) {
     if (browser && "runtime" in browser) {
       return browser.runtime.getURL(path);

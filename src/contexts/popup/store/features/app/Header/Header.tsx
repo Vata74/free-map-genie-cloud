@@ -1,3 +1,4 @@
+import { BrowserUtils } from "@/utils/browser.utils";
 import { useAppSelector, useAppDispatch } from "@/contexts/popup/hooks";
 import {
   selectAppEnabled,
@@ -27,7 +28,7 @@ export const Header = () => {
       await browser.tabs.create({ url: "https://mapgenie.io" });
       window.close();
     } else if (e.button === 0) {
-      await browser.tabs.update({ url: "https://mapgenie.io" });
+      await BrowserUtils.openInActiveTab("https://mapgenie.io");
       window.close();
     }
   };

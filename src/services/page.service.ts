@@ -59,7 +59,7 @@ const getPageInfoFromHead = (): PartialBookmark => {
 };
 
 const getPreviewForMap = (preview: ImageUrl | null): ImageUrl | null => {
-  if (window.mapData?.maps.length! <= 1) {
+  if ((window.mapData?.maps?.length ?? 0) <= 1) {
     return preview;
   }
 
@@ -87,10 +87,7 @@ export class PageService {
   }
 
   public async createBookmark(): Promise<Bookmark> {
-    if (this.failed) {
-      throw new Error("Page script failed to initialize");
-    }
-
+    // Only needs the page's own metadata, so it works even if the map failed.
     let { url, title, preview, icon } = getPageInfoFromHead();
 
     const params = new URLSearchParams(window.location.search);

@@ -1,3 +1,4 @@
+import { BrowserUtils } from "@/utils/browser.utils";
 import { useAppDispatch } from "@/contexts/popup/hooks";
 import { setBookmarkTitle, removeBookmarkTitle } from "./bookmarksSlice";
 
@@ -17,7 +18,7 @@ export const Bookmark = ({ bookmark, overlay }: Bookmark.Props) => {
       await browser.tabs.create({ url });
       window.close();
     } else if (e.button === 0) {
-      await browser.tabs.update({ url });
+      await BrowserUtils.openInActiveTab(url);
       window.close();
     }
   };

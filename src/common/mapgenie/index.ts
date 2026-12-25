@@ -31,19 +31,32 @@ export const activateBlockedMapgenieScript = async (name: MapgenieScriptName) =>
 
   const src = getReadyScriptUrl(ogScript.src);
 
-  await new Promise<void>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = src;
-    script.async = false;
-    script.addEventListener("load", () => resolve(), { once: true });
-    script.addEventListener(
-      "error",
-      () => reject(new Error(`Failed to load MapGenie script: ${src}`)),
-      { once: true }
-    );
+  const load = () =>
+    new Promise<void>((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = src;
+      script.async = false;
+      script.addEventListener("load", () => resolve(), { once: true });
+      script.addEventListener(
+        "error",
+        () => {
+          script.remove();
+          reject(new Error(`Failed to load MapGenie script: ${src}`));
+        },
+        { once: true }
+      );
 
-    document.body.appendChild(script);
-  });
+      document.body.appendChild(script);
+    });
+
+  try {
+    await load();
+  } catch (error) {
+    // One dropped request should not cost the whole map.
+    logger.warn("MapGenie script failed to load, trying once more.", error);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await load();
+  }
 
   return true;
 };

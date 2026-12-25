@@ -22,7 +22,42 @@ import type { UserData } from "../format";
 
 const PUSH_DEBOUNCE_MS = 3000;
 
+// Cloud sync must never hold back the local data. If Firebase is slow or
+// unreachable (blocked network, VPN, some Android browsers), local reads go on
+// without it and the cloud copy is applied when it arrives. The page only
+// waits 5 seconds for all of its data, so this has to stay well under that.
+const PULL_WAIT_MS = 2500;
+const USER_WAIT_MS = 4000;
+
+const waitAtMost = (promise: Promise<unknown>, ms: number): Promise<void> =>
+  Promise.race([
+    promise.then(() => {}),
+    new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  ]);
+
 type CategoryFilters = Record<number, boolean>;
+
+const mergeUserData = (cloud: UserData, local: UserData): UserData => {
+  const localNotes = new Set(local.notes.map((note) => note.id));
+  const localPresets = new Set(local.presets.map((preset) => preset.id));
+  return {
+    locations: { ...cloud.locations, ...local.locations },
+    trackedCategoryIds: [
+      ...new Set([...cloud.trackedCategoryIds, ...local.trackedCategoryIds]),
+    ],
+    presets: [
+      ...cloud.presets.filter((preset) => !localPresets.has(preset.id)),
+      ...local.presets,
+    ],
+    presetOrdering: [
+      ...new Set([...cloud.presetOrdering, ...local.presetOrdering]),
+    ],
+    notes: [
+      ...cloud.notes.filter((note) => !localNotes.has(note.id)),
+      ...local.notes,
+    ],
+  };
+};
 
 // Syncs one Dexie-shaped UserData blob per (Firebase user, game) to
 // Firestore at users/{uid}/games/{gameId}. Dexie stays the source of truth
@@ -38,7 +73,8 @@ export class CloudSync {
   private user: CloudUser | null = null;
   private readonly ready: Promise<void>;
   private readonly pushTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly pulledKeys = new Set<string>();
+  // One pull per key and sign-in. Resolves to false if the cloud was not reached.
+  private readonly pulls = new Map<string, Promise<boolean>>();
 
   public constructor(
     private readonly getLocalData: (key: Key) => Promise<UserData>,
@@ -49,9 +85,13 @@ export class CloudSync {
       filters: CategoryFilters
     ) => Promise<void>
   ) {
-    this.ready = waitForAuthReady().then((user) => {
-      this.user = user;
-    });
+    this.ready = waitForAuthReady()
+      .then((user) => {
+        this.user ??= user;
+      })
+      .catch((err) => {
+        logger.error("Cloud sign-in setup failed, continuing without cloud.", err);
+      });
   }
 
   public isConfigured(): boolean {
@@ -59,35 +99,35 @@ export class CloudSync {
   }
 
   public async getUser(): Promise<CloudUser | null> {
-    await this.ready;
+    await waitAtMost(this.ready, USER_WAIT_MS);
     return this.user;
   }
 
   public async signUp(email: string, password: string): Promise<CloudUser> {
     const user = await firebaseSignUp(email, password);
     this.user = user;
-    this.pulledKeys.clear();
+    this.pulls.clear();
     return user;
   }
 
   public async signIn(email: string, password: string): Promise<CloudUser> {
     const user = await firebaseSignIn(email, password);
     this.user = user;
-    this.pulledKeys.clear();
+    this.pulls.clear();
     return user;
   }
 
   public async signInWithGoogle(accessToken: string): Promise<CloudUser> {
     const user = await firebaseSignInWithGoogle(accessToken);
     this.user = user;
-    this.pulledKeys.clear();
+    this.pulls.clear();
     return user;
   }
 
   public async signOut(): Promise<CloudUser | null> {
     const user = await firebaseSignOutUser();
     this.user = user;
-    this.pulledKeys.clear();
+    this.pulls.clear();
     return user;
   }
 
@@ -131,34 +171,59 @@ export class CloudSync {
   // "new device, pull down what I had" without ever overwriting data the
   // user already has locally on this device.
   public async pullIfNeeded(key: Key): Promise<void> {
-    await this.ready;
-    if (!this.user) return;
+    if (!this.isConfigured()) return;
+    await waitAtMost(this.pullOnce(key), PULL_WAIT_MS);
+  }
 
+  private pullOnce(key: Key): Promise<boolean> {
     const cacheKey = key.toString();
-    if (this.pulledKeys.has(cacheKey)) return;
-    this.pulledKeys.add(cacheKey);
+    const existing = this.pulls.get(cacheKey);
+    if (existing) return existing;
 
-    const ref = this.docRef(key);
-    if (!ref) return;
-
-    try {
-      const snapshot = await getDoc(ref);
-      if (!snapshot.exists()) return;
-
-      const local = await this.getLocalData(key);
-      if (!this.isEmpty(local)) return;
-
-      const { updatedAt, categoryFilters, ...cloud } = snapshot.data() as UserData & {
-        updatedAt?: unknown;
-        categoryFilters?: CategoryFilters;
-      };
-      await this.setLocalData(key, cloud);
-      if (categoryFilters) {
-        await this.setLocalCategoryFilters(key, categoryFilters);
-      }
-    } catch (err) {
+    const pull = this.pull(key).catch((err) => {
       logger.error("Failed to pull cloud data.", err);
+      return false;
+    });
+    this.pulls.set(cacheKey, pull);
+    // Not reached this time: let a later read or push try again.
+    void pull.then((reached) => {
+      if (!reached && this.pulls.get(cacheKey) === pull) {
+        this.pulls.delete(cacheKey);
+      }
+    });
+    return pull;
+  }
+
+  private async pull(key: Key): Promise<boolean> {
+    // Data already on this device always wins, no need to ask the cloud.
+    if (!this.isEmpty(await this.getLocalData(key))) return true;
+
+    await this.ready;
+    const ref = this.docRef(key);
+    if (!ref) return false;
+
+    const snapshot = await getDoc(ref);
+    if (!snapshot.exists()) return true;
+
+    const { updatedAt, categoryFilters, ...cloud } = snapshot.data() as UserData & {
+      updatedAt?: unknown;
+      categoryFilters?: CategoryFilters;
+    };
+
+    // The user may have marked something while the cloud was still answering.
+    const local = await this.getLocalData(key);
+    const localFilters = await this.getLocalCategoryFilters(key);
+    await this.setLocalData(
+      key,
+      this.isEmpty(local) ? cloud : mergeUserData(cloud, local)
+    );
+    if (categoryFilters) {
+      await this.setLocalCategoryFilters(key, {
+        ...categoryFilters,
+        ...localFilters,
+      });
     }
+    return true;
   }
 
   // Pushes immediately instead of debouncing, and marks the key as already
@@ -167,7 +232,7 @@ export class CloudSync {
   // account, so whatever's already on this device goes up right away
   // instead of waiting for the next edit to that game.
   public async pushNow(key: Key): Promise<void> {
-    this.pulledKeys.add(key.toString());
+    this.pulls.set(key.toString(), Promise.resolve(true));
     await this.push(key);
   }
 
@@ -194,6 +259,10 @@ export class CloudSync {
 
   private async push(key: Key): Promise<void> {
     await this.ready;
+
+    // Never upload over a cloud copy that this device has not seen yet.
+    if (!(await this.pullOnce(key))) return;
+
     const ref = this.docRef(key);
     if (!ref) return;
 

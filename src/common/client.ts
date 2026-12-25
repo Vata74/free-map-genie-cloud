@@ -147,16 +147,19 @@ export class Client {
     // Fallback to fetching from API if not available in mapData
     if (!presets) {
       try {
-        const game = await this.mapgenie.fetchGame(this.key.gameId);
-        presets = game.default_presets;
+        // Optional extras: never let them hold back the user's saved data.
+        const game = await Promise.race([
+          this.mapgenie.fetchGame(this.key.gameId),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+        ]);
+        presets = game?.default_presets;
       } catch (error) {
         logger.debug("Could not fetch default presets.", error);
-        presets = [];
       }
     }
 
     //Invert IDs to avoid conflicts with local saved presets
-    return presets.map((preset) => ({
+    return (Array.isArray(presets) ? presets : []).map((preset) => ({
       ...preset,
       id: -Math.abs(preset.id),
     }));

@@ -4,6 +4,10 @@ import { StorageEntry } from "./storageEntry";
 
 export { StorageEntry };
 
+// Settings are created before the map starts, so this has to cover a slow
+// phone or connection loading the whole map.
+const MAP_START_TIMEOUT_MS = 90000;
+
 export abstract class CustomSetting {
   public abstract readonly label: string;
 
@@ -26,7 +30,7 @@ export abstract class CustomSetting {
       .then(async () => {
         await this.withTimeout(
           Promise.resolve().then(() => this.init()),
-          10000,
+          MAP_START_TIMEOUT_MS,
           `Initializing setting "${this.label}"`
         );
 
@@ -76,7 +80,7 @@ export abstract class CustomSetting {
   }
 
   protected async waitForMapManager() {
-    return waitForProperty(window, "mapManager");
+    return waitForProperty(window, "mapManager", MAP_START_TIMEOUT_MS);
   }
 
   private async waitForMapObject(timeout = 5000) {
@@ -119,7 +123,7 @@ export abstract class CustomSetting {
   }
 
   protected async waitForStore() {
-    return waitForProperty(window, "store");
+    return waitForProperty(window, "store", MAP_START_TIMEOUT_MS);
   }
 
   protected get store() {
