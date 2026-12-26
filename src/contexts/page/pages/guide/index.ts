@@ -49,13 +49,12 @@ export class GuidePage extends Page {
   private async setupUser(userId?: number) {
     if (userId === undefined) return;
 
-    // Get the active user from the backend
-    const activeUserId = await this.client.getActiveUserId();
+    const guestId = await this.client.getActiveGuestId();
 
     // Client requires a user to object to function properly
     // So we create a dummy user
     window.user = {
-      id: activeUserId ?? userId,
+      id: guestId ?? userId,
       realId: userId,
       hasPro: false,
       locations: {},

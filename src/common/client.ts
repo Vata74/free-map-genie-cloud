@@ -172,9 +172,12 @@ export class Client {
     }));
   }
 
-  public async getActiveUserId() {
-    const user = await this.backend.getActiveProfile();
-    return user?.id;
+  // The guest profile chosen in the popup, if any. Otherwise a page shows the
+  // account it is signed in to, not the stored one: that can still be the
+  // previous one right after switching MapGenie accounts.
+  public async getActiveGuestId() {
+    const active = await this.backend.getActiveProfile();
+    return active && active.id < 0 ? active.id : undefined;
   }
 
   public async importFromMapgenieAccount() {

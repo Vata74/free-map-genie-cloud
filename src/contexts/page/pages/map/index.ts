@@ -67,13 +67,13 @@ export class MapPage extends Page {
     window.mapData!.maxMarkedLocations = Infinity;
 
     try {
-      const activeUserId = await this.withTimeout(
-        this.client.getActiveUserId(),
+      const guestId = await this.withTimeout(
+        this.client.getActiveGuestId(),
         5000,
         "Active FMG profile lookup"
       );
 
-      user.id = activeUserId ?? user.id;
+      if (guestId !== undefined) user.id = guestId;
     } catch (err) {
       logger.warn("Could not load active FMG profile before map boot.", err);
     }
