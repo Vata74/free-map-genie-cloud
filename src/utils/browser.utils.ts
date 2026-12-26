@@ -2,6 +2,10 @@ import extensionService from "@/services/extension.service";
 
 import type { Browser, PublicPathLike } from "wxt/browser";
 
+// Another installed extension can give the page a chrome.runtime of its own,
+// which only has the functions for sending messages.
+const hasExtensionApi = () => typeof browser?.runtime?.getURL === "function";
+
 export class BrowserUtils {
   private static extension: extensionService.Instance;
 
@@ -34,7 +38,7 @@ export class BrowserUtils {
   }
 
   public static async getURL(path: string) {
-    if (browser && "runtime" in browser) {
+    if (hasExtensionApi()) {
       return browser.runtime.getURL(path);
     }
     this.extension ??= extensionService.use();
@@ -42,7 +46,7 @@ export class BrowserUtils {
   }
 
   public static async getCssUrl() {
-    if (browser && "runtime" in browser) {
+    if (hasExtensionApi()) {
       return browser.runtime.getURL(
         `/content-scripts/${import.meta.env.ENTRYPOINT}.css`
       );

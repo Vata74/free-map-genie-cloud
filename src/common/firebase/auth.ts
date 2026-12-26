@@ -1,5 +1,8 @@
 import {
-  getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence,
   signInAnonymously,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
@@ -14,6 +17,8 @@ import {
   type User,
 } from "firebase/auth";
 
+import type { FirebaseApp } from "firebase/app";
+
 import { getFirebaseApp } from "./app";
 
 export interface CloudUser {
@@ -26,10 +31,71 @@ function toCloudUser(user: User): CloudUser {
   return { uid: user.uid, email: user.email, isAnonymous: user.isAnonymous };
 }
 
+let instance: Auth | null = null;
+
+// Not getAuth(): on phones and in Safari that also prepares Firebase's own
+// sign-in popup, by loading a Google script into the page. Its answer never
+// reaches an extension's content script, so signing in waited forever there.
+// The popup isn't used here anyway.
+function getAuth(app: FirebaseApp): Auth {
+  instance ??= initializeAuth(app, {
+    persistence: [
+      indexedDBLocalPersistence,
+      browserLocalPersistence,
+      browserSessionPersistence,
+    ],
+  });
+  return instance;
+}
+
 function requireAuth(): Auth {
   const app = getFirebaseApp();
   if (!app) throw new Error("Firebase is not configured");
   return getAuth(app);
+}
+
+// One change of account at a time, in the order they were asked for. On a slow
+// connection the automatic anonymous sign-in could still be running when the
+// person signed in, and then either replace their account when it finished or
+// not be there yet to be upgraded.
+const TURN_TIMEOUT_MS = 75_000;
+
+async function atMost(ms: number, wait: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  await Promise.race([wait, timeout]);
+  clearTimeout(timer!);
+}
+
+let lastChange: Promise<unknown> = Promise.resolve();
+
+function inTurn<T>(change: () => Promise<T>): Promise<T> {
+  const result = lastChange.then(change);
+  // A request that never ends must not block the ones after it for good.
+  lastChange = atMost(TURN_TIMEOUT_MS, result.catch(() => {}));
+  return result;
+}
+
+// Firebase never answers if it couldn't read the saved session (a full disk,
+// for example), which would hold up everything after it. Restoring can include
+// a request of its own, so this is longer than Firebase's limit for one.
+const RESTORE_TIMEOUT_MS = 65_000;
+
+let restored = false;
+let restoring: Promise<void> | null = null;
+
+// Resolves to false if it is still unknown whether there is a saved session.
+async function sessionRestored(auth: Auth): Promise<boolean> {
+  restoring ??= atMost(
+    RESTORE_TIMEOUT_MS,
+    auth.authStateReady().then(() => {
+      restored = true;
+    })
+  );
+  await restoring;
+  return restored;
 }
 
 // The extension signs in anonymously the moment the offscreen document
@@ -43,6 +109,7 @@ function requireAuth(): Auth {
 // switching into the existing account instead.
 async function linkOrSignIn(credential: AuthCredential): Promise<CloudUser> {
   const auth = requireAuth();
+  await sessionRestored(auth);
   const current = auth.currentUser;
 
   if (current?.isAnonymous) {
@@ -58,11 +125,23 @@ async function linkOrSignIn(credential: AuthCredential): Promise<CloudUser> {
   return toCloudUser(result.user);
 }
 
-export async function signUp(
+export const signUp = (email: string, password: string) =>
+  inTurn(() => createAccount(email, password));
+
+export const signIn = (email: string, password: string) =>
+  inTurn(async () => {
+    const auth = requireAuth();
+    await sessionRestored(auth);
+    const { user } = await signInWithEmailAndPassword(auth, email, password);
+    return toCloudUser(user);
+  });
+
+async function createAccount(
   email: string,
   password: string
 ): Promise<CloudUser> {
   const auth = requireAuth();
+  await sessionRestored(auth);
 
   if (auth.currentUser?.isAnonymous) {
     return linkOrSignIn(EmailAuthProvider.credential(email, password));
@@ -76,18 +155,6 @@ export async function signUp(
   return toCloudUser(credential.user);
 }
 
-export async function signIn(
-  email: string,
-  password: string
-): Promise<CloudUser> {
-  const credential = await signInWithEmailAndPassword(
-    requireAuth(),
-    email,
-    password
-  );
-  return toCloudUser(credential.user);
-}
-
 // Takes the Google OAuth access token as a param rather than fetching it
 // itself with chrome.identity.getAuthToken(): that API only exists in
 // privileged extension pages (background, popup), not in this content
@@ -95,14 +162,15 @@ export async function signIn(
 // iframe lives inside the extension's own offscreen.html. See
 // BackgroundService.getGoogleAuthToken() for where the token actually
 // comes from.
-export async function signInWithGoogle(accessToken: string): Promise<CloudUser> {
-  return linkOrSignIn(GoogleAuthProvider.credential(null, accessToken));
-}
+export const signInWithGoogle = (accessToken: string) =>
+  inTurn(() => linkOrSignIn(GoogleAuthProvider.credential(null, accessToken)));
 
 // Signs out of the current (real) account and immediately starts a fresh
 // anonymous session, so cloud backup keeps working right away instead of
 // leaving the extension signed out until the next offscreen document reload.
-export async function signOutUser(): Promise<CloudUser | null> {
+export const signOutUser = () => inTurn(startOver);
+
+async function startOver(): Promise<CloudUser | null> {
   const app = getFirebaseApp();
   if (!app) return null;
 
@@ -131,19 +199,17 @@ export function onUserChange(callback: (user: CloudUser | null) => void) {
 // restore), which only happens once per offscreen document lifetime. If
 // there's nothing to restore, it signs in anonymously so cloud backup is
 // active immediately with no login step required.
-export async function waitForAuthReady(): Promise<CloudUser | null> {
+export const waitForAuthReady = () => inTurn(restoreOrStart);
+
+async function restoreOrStart(): Promise<CloudUser | null> {
   const app = getFirebaseApp();
   if (!app) return null;
 
   const auth = getAuth(app);
-  const restored = await new Promise<User | null>((resolve) => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      unsubscribe();
-      resolve(user);
-    });
-  });
-
-  if (restored) return toCloudUser(restored);
+  const known = await sessionRestored(auth);
+  if (auth.currentUser) return toCloudUser(auth.currentUser);
+  // Starting a new session now could replace the saved one.
+  if (!known) return null;
 
   try {
     const credential = await signInAnonymously(auth);

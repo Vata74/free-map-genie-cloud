@@ -96,7 +96,7 @@ export class Logger {
     const href = globalThis.window?.location.href;
 
     if (!href) return;
-    if (!browser?.runtime.getURL) return;
+    if (!browser?.runtime?.getURL) return;
 
     const rootUrl = browser.runtime.getURL("/");
 

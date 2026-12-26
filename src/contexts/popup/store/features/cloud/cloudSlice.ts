@@ -20,6 +20,36 @@ const initialState: CloudState = {
   user: null,
 };
 
+// If the backend goes away halfway, its answer never comes. Give the buttons
+// back instead of leaving them disabled.
+const SIGN_IN_TIMEOUT_MS = 90_000;
+const STATUS_TIMEOUT_MS = 15_000;
+
+class TooSlowError extends Error {}
+
+function answerInTime<T>(
+  request: Promise<T>,
+  ms = SIGN_IN_TIMEOUT_MS
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new TooSlowError("The cloud took too long to answer.")),
+      ms
+    );
+  });
+  return Promise.race([request, timeout]).finally(() => clearTimeout(timer));
+}
+
+// It may still finish on its own after we stop waiting for it.
+const showError = (error: unknown, message: string) =>
+  toastr.error(
+    "Error",
+    error instanceof TooSlowError
+      ? "The cloud is taking too long. Open this menu again in a moment."
+      : message
+  );
+
 const PENDING_KEY = "fmgPendingGoogleToken";
 
 async function takePendingGoogleToken(): Promise<string | null> {
@@ -47,15 +77,23 @@ export const fetchCloudStatusAsync = createAppAsyncThunk<
     const pendingToken = await takePendingGoogleToken();
     if (pendingToken) {
       try {
-        const user = await services.backend.cloudSignInWithGoogle(pendingToken);
+        const user = await answerInTime(
+          services.backend.cloudSignInWithGoogle(pendingToken)
+        );
         return { configured, user };
       } catch (e) {
-        toastr.error("Error", "Failed to sign in with Google");
+        showError(e, "Failed to sign in with Google");
         logger.error("Failed to finish the Google sign-in", e);
       }
     }
 
-    const user = await services.backend.cloudGetUser();
+    const user = await answerInTime(
+      services.backend.cloudGetUser(),
+      STATUS_TIMEOUT_MS
+    ).catch((e) => {
+      logger.error("Failed to get the cloud user", e);
+      return null;
+    });
     return { configured, user };
   } catch (e) {
     logger.error("Failed to fetch cloud sync status", e);
@@ -68,9 +106,9 @@ export const cloudSignUpAsync = createAppAsyncThunk<
   { email: string; password: string }
 >("cloud/signUp", async ({ email, password }, { extra: { services } }) => {
   try {
-    return await services.backend.cloudSignUp(email, password);
+    return await answerInTime(services.backend.cloudSignUp(email, password));
   } catch (e) {
-    toastr.error("Error", "Failed to create account");
+    showError(e, "Failed to create account");
     logger.error("Failed to sign up", e);
     return undefined;
   }
@@ -81,9 +119,9 @@ export const cloudSignInAsync = createAppAsyncThunk<
   { email: string; password: string }
 >("cloud/signIn", async ({ email, password }, { extra: { services } }) => {
   try {
-    return await services.backend.cloudSignIn(email, password);
+    return await answerInTime(services.backend.cloudSignIn(email, password));
   } catch (e) {
-    toastr.error("Error", "Failed to sign in");
+    showError(e, "Failed to sign in");
     logger.error("Failed to sign in", e);
     return undefined;
   }
@@ -96,9 +134,11 @@ export const cloudSignInWithGoogleAsync = createAppAsyncThunk<
   try {
     const accessToken = await services.background.getGoogleAuthToken();
     await takePendingGoogleToken();
-    return await services.backend.cloudSignInWithGoogle(accessToken);
+    return await answerInTime(
+      services.backend.cloudSignInWithGoogle(accessToken)
+    );
   } catch (e) {
-    toastr.error("Error", "Failed to sign in with Google");
+    showError(e, "Failed to sign in with Google");
     logger.error("Failed to sign in with Google", e);
     return undefined;
   }

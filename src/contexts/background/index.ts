@@ -10,6 +10,13 @@ import { backgroundLoggerService } from "@/services/logger.service";
 import { ExtensionSettings } from "@/common/extension/settings";
 
 export default defineBackground(async () => {
+  // Kiwi can keep a new version waiting for the old one, which no longer runs,
+  // after installing an update on top. Then nothing answers until it restarts.
+  if ("skipWaiting" in self) {
+    const worker = self as unknown as { skipWaiting(): Promise<void> };
+    self.addEventListener("install", () => void worker.skipWaiting());
+  }
+
   testService.provide();
   mapgenieService.provide();
   backgroundService.provide();
