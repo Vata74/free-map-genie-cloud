@@ -16,6 +16,7 @@ import { GameHomePage } from "./pages/game-home";
 import { MapPage } from "./pages/map";
 import { GuidePage } from "./pages/guide";
 import { LoginPage } from "./pages/login";
+import { AccountPage } from "./pages/account";
 
 const FMG = Symbol.for("FMG");
 
@@ -37,6 +38,8 @@ const getPageScript = async (pageType: PageType) => {
       return new GuidePage();
     case "login":
       return new LoginPage();
+    case "account":
+      return new AccountPage();
     default:
       return null;
   }

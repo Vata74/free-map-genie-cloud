@@ -7,6 +7,7 @@ export type PageType =
   | "guide"
   | "tarkov-quests-17"
   | "login"
+  | "account"
   | "unknown";
 
 const isHomePage = () => {
@@ -49,6 +50,10 @@ export const getPageType = async () => {
 
   if (window.location.pathname.endsWith("/login")) {
     return "login";
+  }
+
+  if (window.location.pathname.endsWith("/account")) {
+    return "account";
   }
 
   const $body = $(document.body);
