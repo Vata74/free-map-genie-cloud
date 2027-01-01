@@ -301,6 +301,45 @@ test("presets keep their local ids, and their order follows the last change", as
   assert.deepEqual(phone.local.presetOrdering.map((id) => names.get(id) ?? id), ["two", "one", -7]);
 });
 
+test("a set that is edited replaces the old one on the other device, in its place", async () => {
+  makeCloud();
+  const presets = [{ id: 1, title: "one", categories: [1] }, { id: 2, title: "two", categories: [2] }];
+  const pc = makeDevice(data([], { presets, presetOrdering: [1, 2] })), phone = makeDevice();
+  const a = open(pc), b = open(phone);
+  await a.now(); await b.load();
+  for (const change of [{ categories: [1, 5, 6] }, { title: "renamed" }, { title: "one", categories: [1] }]) {
+    Object.assign(pc.local.presets[0], change);
+    await a.now(); await b.now(); await a.now();
+    const { title, categories } = pc.local.presets[0];
+    for (const device of [pc, phone]) {
+      const byId = new Map(device.local.presets.map((p) => [p.id, [p.title, p.categories]]));
+      assert.deepEqual(device.local.presetOrdering.map((id) => byId.get(id)), [[title, categories], ["two", [2]]]);
+      assert.equal(byId.size, 2);
+    }
+    assert.equal(pc.local.presets[0].id, 1);
+  }
+});
+
+test("it is known whether the cloud was heard when a page opened", async () => {
+  const cloud = makeCloud(), sync = open(makeDevice(data([1])));
+  const online = cloud.transaction;
+  cloud.transaction = offline;
+  await sync.load();
+  assert.equal(sync.isCurrent(key), false);
+
+  // Slower than a page waits for.
+  cloud.transaction = async (update) => { await tick(2000); return online(update); };
+  const slow = open(makeDevice(data([1])));
+  await slow.load();
+  assert.equal(slow.isCurrent(key), false);
+  await slow.waitForLateData(key);
+  assert.equal(slow.isCurrent(key), true);
+
+  cloud.transaction = offline;
+  await slow.load();
+  assert.equal(slow.isCurrent(key), false);
+});
+
 test("the same note under another id is not duplicated", async () => {
   makeCloud();
   const pc = makeDevice(data([], { notes: [note("a", "t", { created_at: "same" })] }));

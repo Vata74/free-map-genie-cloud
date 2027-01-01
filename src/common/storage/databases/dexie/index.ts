@@ -163,6 +163,11 @@ export class DexieDatabase implements Database {
     });
   }
 
+  // Whether this device and the cloud ever had the same data.
+  public async wasSynced(key: Key) {
+    return !!(await this.repositories.cloudSync.get(key))?.base;
+  }
+
   // Remembers an upload right before it is sent. Resolves to false if another
   // tab synced or replaced the data since `start`, so it must not be sent.
   public async beginUpload(
@@ -325,10 +330,17 @@ export class DexieDatabase implements Database {
       ordering,
       ordering.map((id) => ids[presets.findIndex((p) => p.id === id)] ?? id)
     );
-    await this.presetsOrdering.set(
-      key,
-      ordering.map((id) => ids[presets.findIndex((p) => p.id === id)] ?? id)
-    );
+    // Negative ids are MapGenie's own. Any other id that is not in here belongs
+    // to a preset that was deleted, and could be the new id of another one.
+    await this.presetsOrdering.set(key, [
+      ...new Set(
+        ordering
+          .map((id) =>
+            id < 0 ? id : ids[presets.findIndex((p) => p.id === id)]
+          )
+          .filter((id) => id !== undefined)
+      ),
+    ]);
   }
 
   public async removeData(key: Key) {

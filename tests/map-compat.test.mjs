@@ -57,6 +57,7 @@ const { MapPage } = await loadModule("../src/contexts/page/pages/map/index.ts", 
   "@/common/mapgenie/mapLoadError": "export const showMapLoadError = () => {}; export const showProMarkersNotice = () => {}; export const showLateDataNotice = () => {};",
   "@/common/mapgenie/mapDataResponse": "export const prepareMapDataResponseOverride = () => {};",
   "@/common/mapgenie/proMarkers": "export const fetchProLocations = async () => [];",
+  "@/common/mapgenie/sets": "export const UNLIMITED_SETS = { max_sets: null, max_categories: null };",
   "lazy-get-decorator": "export const LazyGetter = () => () => {};",
 });
 
@@ -85,9 +86,10 @@ test("old and hashed scripts are blocked, but their ready URLs are allowed", () 
 });
 
 test("script activation locates hashed and legacy URLs and preserves query data", async () => {
+  globalThis.window = {};
+  let inserted;
   for (const suffix of [".f6f9bbcc.js", ".js?id=old"]) {
     const original = `https://cdn.mapgenie.io/js/map${suffix}`;
-    let inserted;
     globalThis.document = {
       querySelectorAll: () => [{ src: "https://cdn.mapgenie.io/js/vendor.js" }, { src: original }],
       createElement: () => {
@@ -100,6 +102,12 @@ test("script activation locates hashed and legacy URLs and preserves query data"
     assert.equal(inserted.src, urls.getReadyScriptUrl(original));
     assert.equal(inserted.async, false);
   }
+  // A map that was not blocked is already running, and must not start twice.
+  inserted = undefined;
+  window.mapManager = {};
+  assert.equal(await activateBlockedMapgenieScript("map"), true);
+  assert.equal(inserted, undefined);
+  delete window.mapManager;
   globalThis.document.querySelectorAll = () => [];
   assert.equal(await activateBlockedMapgenieScript("map"), false);
 });
@@ -229,12 +237,13 @@ test("saved data that arrives after the boot limit does not crash the page", asy
   f.state.user.foundLocations = {};
   f.page.savedLocationsForRestore = undefined;
 
-  let arrive;
+  let arrive, adopted;
   f.page.client = {
     migrate: async () => {},
     waitForLateData: async () => false,
+    adoptAccountSets: async (sets) => { adopted = sets; return []; },
     getData: () => new Promise((resolve) => {
-      arrive = () => resolve({ locations: { 1: true, 2: true }, notes: [], presets: [], trackedCategoryIds: [] });
+      arrive = () => resolve({ locations: { 1: true, 2: true }, notes: [], presets: [], sets: [], trackedCategoryIds: [] });
     }),
   };
   f.page.userDataLoading = f.page.loadUserData();
@@ -247,6 +256,11 @@ test("saved data that arrives after the boot limit does not crash the page", asy
   assert.deepEqual(window.mapData.notes, []);
   assert.deepEqual(window.mapData.presets, []);
 
+  // MapGenie fills in the sets of the account while it starts.
+  const accountSets = [{ id: 900, title: "Tracking", category_ids: [1] }];
+  window.user.sets = accountSets;
+  assert.deepEqual(window.user.sets, []);
+
   await f.page.restoreSavedLocations();
   assert.deepEqual(f.visual, []);
 
@@ -257,4 +271,5 @@ test("saved data that arrives after the boot limit does not crash the page", asy
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(f.visual, [[1, true], [2, true]]);
   assert.deepEqual(window.user.locations, { 1: true, 2: true, 3: true });
+  assert.deepEqual(adopted, accountSets);
 });

@@ -12,14 +12,19 @@ This is a fork of [NR2BJ/free-map-genie](https://github.com/NR2BJ/free-map-genie
 
 ## Install
 
-1. Go to [Releases](../../releases) and download the latest `fmg-x.y.z-chrome.zip` (Chrome/Edge/Brave/Kiwi) or `fmg-x.y.z-firefox.xpi` (Firefox)
+1. Go to [Releases](../../releases) and download the latest `fmg-x.y.z-chrome.zip` (Chrome/Edge/Brave/Opera/Opera GX/Kiwi) or `fmg-x.y.z-firefox.xpi` (Firefox)
 2. **Chrome/Edge/Brave:**
    - Unzip the file somewhere permanent (don't delete the folder afterwards — the browser loads the extension from it)
    - Go to `chrome://extensions` (or `edge://extensions`), enable **Developer mode** (top right)
    - **Load unpacked** → select the unzipped folder
-3. **Firefox:** open the `.xpi` in Firefox and accept the install. It is signed by Mozilla, so it stays installed. (The release also has an unsigned `.zip`, which Firefox only loads temporarily through `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on**.)
-4. **Android:** [Kiwi Browser](https://kiwibrowser.com) can load the same Chrome zip directly — see [Mobile](#mobile-android).
-5. Open any MapGenie map, click the extension icon, go to the **Cloud** tab — cloud backup is already on, no login required. Link a Google or email account later if you want it on more than one device (see [Setup](#setup-for-people-building-from-source) for the recommendation on why).
+3. **Opera/Opera GX:** it uses the same Chrome zip.
+   - Unzip the file somewhere permanent, same as above
+   - Go to `opera://extensions` and enable **Developer mode** (top right)
+   - **Load unpacked** → select the unzipped folder
+   - To keep the button at hand, click the extensions icon (the cube) next to the address bar and pin **fmg**
+4. **Firefox:** open the `.xpi` in Firefox and accept the install. It is signed by Mozilla, so it stays installed. (The release also has an unsigned `.zip`, which Firefox only loads temporarily through `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on**.)
+5. **Android:** [Kiwi Browser](https://kiwibrowser.com) can load the same Chrome zip directly — see [Mobile](#mobile-android).
+6. Open any MapGenie map, click the extension icon, go to the **Cloud** tab — cloud backup is already on, no login required. Link a Google or email account later if you want it on more than one device (see [Setup](#setup-for-people-building-from-source) for the recommendation on why).
 
 ## What this adds on top of NR2BJ's fork
 

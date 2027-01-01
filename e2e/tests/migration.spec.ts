@@ -76,9 +76,16 @@ VERSIONS.forEach((version) => {
             })
             .toEqual(expected.locations);
         }
-        expect(userData.trackedCategoryIds).toEqual(
+        // Tracked categories end up in a set of their own.
+        const tracked = await page.evaluate(
+          () =>
+            window.user?.sets?.find((set) => set.title === "Tracked Categories")
+              ?.category_ids
+        );
+        expect(tracked).toEqual(
           expect.arrayContaining(expected.trackedCategoryIds)
         );
+        expect(userData.trackedCategoryIds).toEqual([]);
         // id and created_at are generated fresh by the migration (a new
         // nanoid and the current timestamp), so they can never match a
         // fixed fixture value - compare everything else about each note.
@@ -104,7 +111,10 @@ VERSIONS.forEach((version) => {
         expect(comparableNotes).toEqual(
           expect.arrayContaining(comparableExpectedNotes)
         );
-        expect(userData.presetOrdering).toEqual(expected.presetOrdering);
+        // The set made above comes on top of what is expected here.
+        expect(userData.presetOrdering).toEqual(
+          expect.arrayContaining(expected.presetOrdering)
+        );
         expect(userData.presets).toEqual(
           expect.arrayContaining(expected.presets)
         );

@@ -126,6 +126,10 @@ declare namespace MG.Actions {
       presets: MG.Preset[];
     }
 
+    declare interface Sets {
+      sets: MG.CategorySet[];
+    }
+
     declare interface ActivePresets {
       activePresets: MG.Preset[];
     }
@@ -208,6 +212,7 @@ declare namespace MG.Actions {
     ["MG:USER:UPDATE_PRESET"]: Meta.Preset;
     ["MG:USER:DELETE_PRESET"]: Meta.PresetId;
     ["MG:USER:REORDER_PRESETS"]: Meta.PresetIds;
+    ["MG:USER:SET_SETS"]: Meta.Sets;
     ["MG:USER:SHOW_ROUTES"]: Meta.Visibility;
   }
 

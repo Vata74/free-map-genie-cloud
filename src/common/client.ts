@@ -8,6 +8,7 @@ import {
   renameNativeProfile,
   setActiveNativeProfileId,
 } from "@/common/mapgenie";
+import { asSet, asSets, getAccountPresets } from "@/common/mapgenie/sets";
 
 import backendService from "@/services/backend.service";
 import mapgenieService from "@/services/mapgenie.service";
@@ -127,7 +128,61 @@ export class Client {
       trackedCategoryIds,
       notes,
       presets,
+      sets: asSets(userPresets, presetOrdering),
     };
+  }
+
+  // Sets made while they were still saved on MapGenie's servers are copied here
+  // once, or they would seem gone. Resolves to the ones that were added.
+  public async adoptAccountSets(accountSets: MG.CategorySet[] | undefined) {
+    const { gameId, userId } = this.key;
+    if (!accountSets || userId !== window.user?.realId) return [];
+
+    const done = `fmg:game_${gameId}:user_${userId}:account-sets`;
+    if (window.localStorage.getItem(done)) return [];
+
+    const added = await this.backend.addAccountSets(
+      this.key,
+      getAccountPresets(accountSets)
+    );
+    if (!added) return [];
+    window.localStorage.setItem(done, "true");
+    return added;
+  }
+
+  // The sets as this page shows them.
+  private get sets(): MG.CategorySet[] {
+    return window.store?.getState().user.sets ?? window.user?.sets ?? [];
+  }
+
+  private get setIds() {
+    return this.sets.map((set) => set.id);
+  }
+
+  private updateSet(
+    set: MG.CategorySet,
+    change: { title?: string; add?: number[]; remove?: number[] }
+  ) {
+    return this.backend.updateSet(this.key, set, change, this.setIds);
+  }
+
+  // The page shows the other profile without reloading, while everything here
+  // still belongs to the one it was opened with.
+  private reloadOnceActive(profileId: number, done: () => void) {
+    const store = window.store;
+    if (!store) return;
+    const unsubscribe: () => void = store.subscribe(() => {
+      if (store.getState().user.activeProfileId !== profileId) return;
+      unsubscribe();
+      done();
+      window.location.reload();
+    });
+  }
+
+  private findSet(id: string): MG.CategorySet {
+    const set = this.sets.find((other) => other.id === Number(id));
+    if (!set) throw new Error("This set no longer exists");
+    return set;
   }
 
   // True once more saved data arrived than getData() could return in time.
@@ -187,6 +242,7 @@ export class Client {
     const locations = new Set<number>();
     const tracked = new Set<number>();
     const notes = new Map<string, MG.Note>();
+    let sets: ReturnType<typeof getAccountPresets> = [];
 
     for (const map of game.maps) {
       const { data } = await axios!.get(`/api/v1/user/map-data/${map.id}`, {
@@ -199,12 +255,15 @@ export class Client {
       ids.forEach((id: number | string) => locations.add(Number(id)));
       (data.trackedCategoryIds ?? []).forEach((id: number) => tracked.add(id));
       (data.notes ?? []).forEach((note: MG.Note) => notes.set(note.id, note));
+      // Every map of the game reports the same sets.
+      if (sets.length === 0) sets = getAccountPresets(data.sets);
     }
 
     await this.backend.importAccountData(this.key, {
       locations: [...locations],
       trackedCategoryIds: [...tracked],
       notes: [...notes.values()],
+      sets,
     });
   }
 
@@ -380,6 +439,80 @@ export class Client {
       }
     );
 
+    this.interceptor.post<{}, { title: string; category_ids?: number[] }>(
+      "/api/v1/user/games/:gameId/sets",
+      async (ctx) => {
+        logger.debug("Intercepted set create request", ctx);
+        const { title, category_ids } = ctx.postData;
+        const preset = await this.backend.addPreset(
+          this.key,
+          { title, categories: category_ids ?? [] },
+          this.setIds
+        );
+        ctx.block(asSet(preset));
+      }
+    );
+
+    this.interceptor.post<{}, { ids: number[] }>(
+      "/api/v1/user/games/:gameId/sets/reorder",
+      async (ctx) => {
+        logger.debug("Intercepted set reorder request", ctx);
+        const { ids } = ctx.postData;
+        await this.backend.reorderPresets(this.key, ids);
+        ctx.block(ids.map((id) => this.findSet(String(id))));
+      }
+    );
+
+    this.interceptor.put<{ id: string }, { title: string }>(
+      "/api/v1/user/sets/:id",
+      async (ctx) => {
+        logger.debug("Intercepted set rename request", ctx);
+        const { title } = ctx.postData;
+        const set = this.findSet(ctx.params.id);
+        ctx.block(await this.updateSet(set, { title }));
+      }
+    );
+
+    this.interceptor.delete<{ id: string }>(
+      "/api/v1/user/sets/:id",
+      async (ctx) => {
+        logger.debug("Intercepted set delete request", ctx);
+        const set = this.findSet(ctx.params.id);
+        await this.backend.deleteSet(this.key, set, this.setIds);
+        ctx.block();
+      }
+    );
+
+    this.interceptor.post<{ id: string }, { category_ids: number[] }>(
+      "/api/v1/user/sets/:id/categories",
+      async (ctx) => {
+        logger.debug("Intercepted set add categories request", ctx);
+        const add = ctx.postData.category_ids;
+        const set = this.findSet(ctx.params.id);
+        ctx.block(await this.updateSet(set, { add }));
+      }
+    );
+
+    this.interceptor.delete<{ id: string; categoryId: string }>(
+      "/api/v1/user/sets/:id/categories/:categoryId",
+      async (ctx) => {
+        logger.debug("Intercepted set remove category request", ctx);
+        const remove = [Number(ctx.params.categoryId)];
+        const set = this.findSet(ctx.params.id);
+        ctx.block(await this.updateSet(set, { remove }));
+      }
+    );
+
+    // These ids mean nothing, or another set, on MapGenie's servers.
+    const rejectHeatmap = () => {
+      throw new Error("Heatmaps can't be added to a set yet.");
+    };
+    this.interceptor.post("/api/v1/user/sets/:id/heatmaps", rejectHeatmap);
+    this.interceptor.delete(
+      "/api/v1/user/sets/:id/heatmaps/:heatmapId",
+      rejectHeatmap
+    );
+
     // MapGenie's "Map profiles" (multiple save slots per account) are a Pro
     // feature enforced server-side: creating one past the first gets a 402
     // from the real API no matter what client-side flags say. These four
@@ -473,6 +606,10 @@ export class Client {
         ) {
           // Not one of our local profiles - a real one, or the default.
           // Let the request go through to MapGenie's servers as normal.
+          const { gameId } = this.key;
+          this.reloadOnceActive(profileId, () =>
+            setActiveNativeProfileId(gameId, realUserId, null)
+          );
           return;
         }
 

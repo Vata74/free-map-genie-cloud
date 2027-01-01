@@ -195,6 +195,8 @@ export class CloudSync {
   private readonly runs = new Map<string, Run>();
   // Syncs that a page stopped waiting for, and those that changed local data.
   private readonly late = new Map<string, Promise<boolean>>();
+  // Keys whose local data includes what the cloud had when the page opened.
+  private readonly current = new Set<string>();
   private readonly changed = new Set<string>();
   private readonly replacing = new Set<string>();
   private slow = false;
@@ -371,12 +373,14 @@ export class CloudSync {
     const name = keyName(key);
     this.late.delete(name);
     this.changed.delete(name);
+    this.current.delete(name);
 
     const empty = await this.storage.isEmpty(key);
     const sync = this.sync(key);
     let done = false;
-    void sync.then(() => {
+    void sync.then((reached) => {
       done = true;
+      if (reached) this.current.add(name);
     });
     // Don't make every page wait again for a cloud that doesn't answer.
     if (empty || !this.slow) {
@@ -389,6 +393,11 @@ export class CloudSync {
         if (reached) this.slow = false;
       });
     }
+  }
+
+  // Whether the last refresh() got through, maybe after it gave up waiting.
+  public isCurrent(key: Key) {
+    return this.current.has(keyName(key));
   }
 
   // Resolves to true once the local data changed after refresh() had already

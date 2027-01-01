@@ -38,6 +38,20 @@ declare namespace MG {
     is_demo_preset?: boolean;
   }
 
+  declare interface CategorySet {
+    id: Int;
+    title: string;
+    category_ids: number[];
+    heatmap_ids?: number[];
+    is_default?: boolean;
+  }
+
+  // null means no limit.
+  declare interface SetLimits {
+    max_sets: Nullable<number>;
+    max_categories: Nullable<number>;
+  }
+
   declare type UserRole = "user" | "admin";
 
   declare interface User {
@@ -51,6 +65,8 @@ declare namespace MG {
     suggestions: unknown[];
     profiles?: { id: number; name: string }[];
     activeProfileId?: number | null;
+    sets?: CategorySet[];
+    setLimits?: SetLimits;
   }
 
   declare interface Game {

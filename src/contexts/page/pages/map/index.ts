@@ -22,6 +22,7 @@ import {
 } from "@/common/mapgenie/mapLoadError";
 import { prepareMapDataResponseOverride } from "@/common/mapgenie/mapDataResponse";
 import { fetchProLocations } from "@/common/mapgenie/proMarkers";
+import { UNLIMITED_SETS } from "@/common/mapgenie/sets";
 
 export class MapPage extends Page {
   private client = new Client();
@@ -30,6 +31,7 @@ export class MapPage extends Page {
   private userDataLoading?: Promise<void>;
   private userDataLate = false;
   private missedUserData = false;
+  private accountSets?: MG.CategorySet[];
 
   private async withTimeout<T>(
     promise: Promise<T>,
@@ -161,6 +163,8 @@ export class MapPage extends Page {
 
     window.mapData!.notes = filteredNotes;
     window.mapData!.presets = data.presets;
+    // Too late to be shown, and from then on this only takes MapGenie's own.
+    if (!this.userDataLate) window.user!.sets = data.sets;
 
     logger.log(
       `Loaded ${Object.keys(filteredLocations).length} saved FMG locations.`
@@ -315,6 +319,15 @@ export class MapPage extends Page {
       }
     };
 
+    // Before the markers: those wait until the map has drawn itself.
+    void (async () => {
+      await this.userDataLoading;
+      if (await this.client.waitForLateData()) showLateDataNotice();
+      else if (!this.missedUserData) await this.addAccountSets();
+    })().catch((err) => {
+      logger.warn("Could not finish loading the saved data.", err);
+    });
+
     await sync();
 
     // The saved data missed the boot. Apply it as soon as it arrives.
@@ -328,13 +341,6 @@ export class MapPage extends Page {
         () => {}
       );
     }
-
-    void (async () => {
-      await this.userDataLoading;
-      if (await this.client.waitForLateData()) showLateDataNotice();
-    })().catch((err) => {
-      logger.debug("Could not check for late cloud data.", err);
-    });
   }
 
   private lockValue(obj: object, key: PropertyKey, value: unknown) {
@@ -346,8 +352,35 @@ export class MapPage extends Page {
     });
   }
 
+  private async addAccountSets() {
+    const added = await this.client.adoptAccountSets(this.accountSets);
+    const store = window.store;
+    if (added.length === 0 || !store) return;
+    store.dispatch({
+      type: "MG:USER:SET_SETS",
+      meta: { sets: [...(store.getState().user.sets ?? []), ...added] },
+    } as any);
+  }
+
+  // MapGenie fills in the sets of the account while it starts. Keep showing the
+  // saved ones, and remember the others.
+  private lockSets(user: MG.User) {
+    const sets = user.sets ?? [];
+    Object.defineProperty(user, "sets", {
+      configurable: true,
+      enumerable: true,
+      get: () => sets,
+      set: (value: MG.CategorySet[]) => {
+        this.accountSets = value;
+      },
+    });
+    this.lockValue(user, "setLimits", UNLIMITED_SETS);
+  }
+
   private lockProData() {
     if (window.user) {
+      this.lockSets(window.user);
+
       // If the saved data is late or failed these are still missing. Locking
       // them as undefined crashes both MapGenie's own boot and ours.
       window.user.locations ??= {};

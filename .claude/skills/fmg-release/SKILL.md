@@ -39,7 +39,7 @@ Three sections, in this order, with these headings. Plain language written for u
 
 ## Downloads
 
-- `fmg-X.Y.Z-chrome.zip` — Chrome, Edge, Brave, and Kiwi Browser (Android). Load unpacked via Developer mode.
+- `fmg-X.Y.Z-chrome.zip` — Chrome, Edge, Brave, Opera, Opera GX, and Kiwi Browser (Android). Load unpacked via Developer mode.
 - `fmg-X.Y.Z-firefox.xpi` — Firefox, signed by Mozilla. Open it in Firefox to install it permanently.
 - `fmg-X.Y.Z-firefox.zip` — Firefox, unsigned. Only loads temporarily via `about:debugging`.
 ```

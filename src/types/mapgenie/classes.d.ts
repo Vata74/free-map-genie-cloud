@@ -117,7 +117,7 @@ declare namespace MG {
       meta: MetaForActionType<T>;
     }): void;
     public getState(): State;
-    public subscribe(f: (...args: any[]) => void): void;
+    public subscribe(f: (...args: any[]) => void): () => void;
     public replaceReducer(reducer: unknown);
   }
 }

@@ -24,9 +24,28 @@ export class MapgenieScriptStalledError extends Error {}
 export const activateBlockedMapgenieScript = async (name: MapgenieScriptName) => {
   await waitForBody();
 
-  const ogScript = Array.from(
-    document.querySelectorAll<HTMLScriptElement>("script[src]")
-  ).find((script) => isMapgenieScript(script.src, name));
+  const findScript = () =>
+    Array.from(
+      document.querySelectorAll<HTMLScriptElement>("script[src]")
+    ).find((script) => isMapgenieScript(script.src, name));
+
+  let ogScript = findScript();
+  // Slow scripts above it can hold back the part of the page it is in.
+  const deadline = Date.now() + 30000;
+  while (
+    !ogScript &&
+    document.readyState === "loading" &&
+    Date.now() < deadline
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    ogScript = findScript();
+  }
+  // The page may have finished between the last look and the check.
+  ogScript ??= findScript();
+
+  // If it was not blocked after all, it must not run a second time.
+  const isRunning = () => name === "map" && !!window.mapManager;
+  if (isRunning()) return true;
 
   if (!ogScript) {
     return false;
@@ -69,6 +88,7 @@ export const activateBlockedMapgenieScript = async (name: MapgenieScriptName) =>
     // One dropped request should not cost the whole map.
     logger.warn("MapGenie script failed to load, trying once more.", error);
     await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (isRunning()) return true;
     await load();
   }
 

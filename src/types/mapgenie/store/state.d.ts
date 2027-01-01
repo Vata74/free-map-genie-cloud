@@ -33,6 +33,7 @@ declare namespace MG {
   }
 
   declare interface UserState {
+    activeProfileId?: Nullable<number>;
     categoryProgress: unknown;
     foundLocations: RecordSetById;
     foundLocationsCount: number;
@@ -46,6 +47,7 @@ declare namespace MG {
     routesShown: boolean;
     selectedNote: Nullable<Note>;
     selectedRoute: Nullable<Route>;
+    sets?: CategorySet[];
     suggestionModeActive: boolean;
     suggestionPosition: Nullable<unknown>;
     suggestions: unknown[];

@@ -2,10 +2,11 @@ import { nanoid } from "nanoid";
 import { DexieDatabase } from "@/common/storage/databases";
 import { Migrator } from "@/common/storage/migrator";
 import { CloudSync } from "@/common/storage/cloud/sync";
-import { isEmpty, notePlace } from "@/common/storage/cloud/merge";
+import { isEmpty, notePlace, presetKey } from "@/common/storage/cloud/merge";
 import { NotesRepositoryV1 } from "@/common/storage/databases/dexie/repositories/notes";
 import { createService, type ProxiedObject } from "@/common/messaging";
 import { getAuthToken, setAuthToken } from "@/common/mapgenie";
+import { TRACKED_SET_TITLE, asSet, includesSet } from "@/common/mapgenie/sets";
 
 import mapgenieService from "./mapgenie.service";
 
@@ -154,6 +155,7 @@ class BackendService {
       locations: number[];
       trackedCategoryIds: number[];
       notes: MG.Note[];
+      sets: { title: string; categories: number[] }[];
     }
   ) {
     await this.cloudSync.replace([key], () =>
@@ -161,8 +163,8 @@ class BackendService {
         locations: Object.fromEntries(data.locations.map((id) => [id, true])),
         trackedCategoryIds: data.trackedCategoryIds,
         notes: data.notes,
-        presetOrdering: [],
-        presets: [],
+        presets: data.sets.map((set, i) => ({ ...set, id: i + 1 })),
+        presetOrdering: data.sets.map((_, i) => i + 1),
       })
     );
   }
@@ -195,11 +197,100 @@ class BackendService {
 
   public async getData(key: Key) {
     await this.cloudSync.refresh(key);
+    try {
+      await this.moveTrackedCategoriesToSet(key);
+    } catch (err) {
+      logger.error("Could not move the tracked categories to a set.", err);
+    }
     return this.database.getData(key);
   }
 
+  // MapGenie no longer shows tracked categories on their own, only in sets.
+  // Resolves to whether there was anything to move.
+  private async moveTrackedCategoriesToSet(key: Key) {
+    if (!(await this.canAddSets(key))) return false;
+    const { categories, presets, presetsOrdering } = this.database;
+    const moved = await this.database.transaction(
+      "rw",
+      categories.table,
+      presets.table,
+      presetsOrdering.table,
+      async () => {
+        const tracked = await categories.get(key);
+        if (tracked.length === 0) return tracked;
+
+        // A slow sync can bring in more of them after the first ones moved.
+        const known = (await presets.get(key)).find(
+          (preset) => preset.title === TRACKED_SET_TITLE
+        );
+        if (known) {
+          await presets.table.update(known.id, {
+            categories: [...new Set([...known.categories, ...tracked])],
+          });
+        } else {
+          const id = await presets.add(key, {
+            title: TRACKED_SET_TITLE,
+            categories: tracked,
+          });
+          const order = await presetsOrdering.get(key);
+          await presetsOrdering.set(key, [...order, id]);
+        }
+        await categories.clear(key);
+        return tracked;
+      }
+    );
+    if (moved.length === 0) return false;
+    this.cloudSync.noteChange(key, "categories", moved, false);
+    this.cloudSync.scheduleSync(key);
+    return true;
+  }
+
+  // Another device may have made the same sets already, and changed or deleted
+  // them since. Adding them before hearing from the cloud would undo that.
+  private async canAddSets(key: Key) {
+    return (
+      this.cloudSync.isCurrent(key) || !(await this.database.wasSynced(key))
+    );
+  }
+
+  // Resolves to the sets that were added, or null if it is too early to tell.
+  // In one transaction, or two tabs would both add them.
+  public async addAccountSets(
+    key: Key,
+    sets: { title: string; categories: number[] }[]
+  ): Promise<MG.CategorySet[] | null> {
+    if (!(await this.canAddSets(key))) return null;
+
+    const { presets, presetsOrdering } = this.database;
+    const added = await this.database.transaction(
+      "rw",
+      presets.table,
+      presetsOrdering.table,
+      async () => {
+        const stored = await presets.get(key);
+        const order = await presetsOrdering.get(key);
+        const result: MG.CategorySet[] = [];
+        for (const set of sets) {
+          if (includesSet(stored, set)) continue;
+          const id = await presets.add(key, set);
+          stored.push({ ...set, id });
+          result.push(asSet({ ...set, id }));
+        }
+        if (result.length > 0) {
+          const ids = result.map(({ id }) => id);
+          await presetsOrdering.set(key, [...order, ...ids]);
+        }
+        return result;
+      }
+    );
+    if (added.length > 0) this.cloudSync.scheduleSync(key);
+    return added;
+  }
+
   public async waitForLateCloudData(key: Key) {
-    return this.cloudSync.waitForLateData(key);
+    const changed = await this.cloudSync.waitForLateData(key);
+    const moved = await this.moveTrackedCategoriesToSet(key);
+    return changed || moved;
   }
 
   // Backs the "Copy progress from the current profile" checkbox when
@@ -342,13 +433,105 @@ class BackendService {
     this.scheduleSyncFor(preset);
   }
 
+  // `current` is the set as the page knows it. If another device deleted it in
+  // the meantime, editing it brings it back.
+  public async updateSet(
+    key: Key,
+    current: MG.CategorySet,
+    change: { title?: string; add?: number[]; remove?: number[] },
+    shownIds: number[]
+  ): Promise<MG.CategorySet> {
+    const { presets, presetsOrdering } = this.database;
+    const updated = await this.database.transaction(
+      "rw",
+      presets.table,
+      presetsOrdering.table,
+      async () => {
+        const stored = await this.findSet(key, current, shownIds);
+        const before = stored?.categories ?? current.category_ids;
+        const removed = new Set(change.remove);
+        const next = {
+          title: change.title ?? stored?.title ?? current.title,
+          categories: [...new Set([...before, ...(change.add ?? [])])].filter(
+            (id) => !removed.has(id)
+          ),
+        };
+        if (stored) {
+          await presets.table.update(stored.id, next);
+        } else {
+          const id = await presets.add(key, next);
+          const order = await presetsOrdering.get(key);
+          await presetsOrdering.set(key, [...order, id]);
+        }
+        return next;
+      }
+    );
+    this.cloudSync.scheduleSync(key);
+    return asSet({ ...updated, id: current.id });
+  }
+
+  public async deleteSet(
+    key: Key,
+    current: MG.CategorySet,
+    shownIds: number[]
+  ) {
+    const { presets, presetsOrdering } = this.database;
+    await this.database.transaction(
+      "rw",
+      presets.table,
+      presetsOrdering.table,
+      async () => {
+        const stored = await this.findSet(key, current, shownIds);
+        if (!stored) return;
+        await presets.delete(stored.id);
+        await presetsOrdering.delete(stored.id);
+      }
+    );
+    this.cloudSync.scheduleSync(key);
+  }
+
+  // A sync or another tab can have stored the same set under another id, but not
+  // under the id of another set that the page shows.
+  private async findSet(
+    key: Key,
+    current: MG.CategorySet,
+    shownIds: number[]
+  ) {
+    const sets = await this.database.presets.get(key);
+    const name = presetKey({ ...current, categories: current.category_ids });
+    // The page can show a set of MapGenie's own, whose id means another set here.
+    const isSame = (set: (typeof sets)[number]) =>
+      set.id === current.id &&
+      (set.title === current.title ||
+        set.categories.some((id) => current.category_ids.includes(id)));
+    return (
+      sets.find(isSame) ??
+      sets.find(
+        (set) => presetKey(set) === name && !shownIds.includes(set.id)
+      )
+    );
+  }
+
   public async reorderPresets(key: Key, ordering: number[]) {
     // The page may have opened before all presets were loaded. Keep the order
     // of the ones it doesn't know about.
-    const stored = await this.database.presetsOrdering.get(key);
-    await this.database.presetsOrdering.set(key, [
-      ...new Set([...ordering, ...stored]),
-    ]);
+    // It can also still show some that were deleted in another tab.
+    const { presets, presetsOrdering } = this.database;
+    await this.database.transaction(
+      "rw",
+      presets.table,
+      presetsOrdering.table,
+      async () => {
+        const stored = await presetsOrdering.get(key);
+        const ids = new Set((await presets.get(key)).map(({ id }) => id));
+        await presetsOrdering.set(
+          key,
+          [...new Set([...ordering, ...stored])].filter(
+            (id) => id < 0 || ids.has(id)
+          )
+        );
+      }
+    );
     this.cloudSync.scheduleSync(key);
   }
 

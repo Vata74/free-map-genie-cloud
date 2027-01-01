@@ -54,6 +54,7 @@ Remotes: `fork` is `Vata74/free-map-genie-cloud` (ours), `nr2bj` is upstream. Th
 - Since NR2BJ's 3.0.14 the map shows only the saved marks that exist on the current map. Marks for other maps stay in storage (`fmg:database` IndexedDB on mapgenie.io, table `locations_v2`). Tests must use real location ids (Factory poster `939360`) and check storage, not `window.user.locations`, when they mean "is it saved".
 - Guide checklists (`/guides/...`, for example `escape-from-duckov/guides/quests`) had MapGenie's 100-item limit. NR2BJ's 3.0.14 lifts it and restores the checks after reload (`src/contexts/page/pages/guide/`). Some quests appear twice and both boxes toggle together.
 - Before telling the owner something "can't be done", look at NR2BJ's latest commits (`git fetch nr2bj && git log nr2bj/main`) and test their build (`git worktree add ../nr2bj-wt nr2bj/main`, `npm run build`, point the e2e `extensionPath` at it).
+- **Sets (November 2026, issue 6).** Presets and tracked categories became "sets" (`{id, title, category_ids}`), with limits for free accounts in `window.user.setLimits` (`null` means no limit). We keep them in the preset storage, see `src/common/mapgenie/sets.ts`, and never send them to MapGenie. Old tracked categories move to a set called "Tracked Categories". Sets have no id shared between devices, so a few rare cases with simultaneous edits can still lose or bring back a set. Heatmaps in sets are not supported.
 
 ## Firefox gotchas (cloud sign-in, issue 5, November 2026)
 
